@@ -50,3 +50,4 @@ borderColor = "#414942"
 
 [server]
 maxUploadSize = 20
+enableStaticServing = true
