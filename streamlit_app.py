@@ -24,6 +24,7 @@ import io
 import os
 from pathlib import Path, PureWindowsPath
 
+import ftfy
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
@@ -69,15 +70,13 @@ OFF_TOPIC_REPLY = (
 USER_AVATAR = ":material/person:"
 ASSISTANT_AVATAR = ":material/menu_book:"
 
-# PDF text extraction often returns typographic ligatures; spell them out so
-# the text reads (and embeds) normally. Other symbols (β, ², √) are kept.
-LIGATURES = str.maketrans(
-    {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st"}
-)
+# Repair text from PDFs and the LLM: mojibake ("â€”" -> "—"), ligatures
+# ("ﬁ" -> "fi"). Maths symbols (β₁, x², √) are kept; quotes stay curly.
+FTFY_CONFIG = ftfy.TextFixerConfig(uncurl_quotes=False)
 
 
-def clean_text(text: str) -> str:
-    return text.translate(LIGATURES)
+def clean_text(text) -> str:
+    return ftfy.fix_text(str(text), config=FTFY_CONFIG)
 
 
 def get_llm_config() -> dict:
@@ -182,7 +181,7 @@ def answer_with_llm(cfg, retriever, question: str, papers: str):
     response = (RAG_PROMPT | make_llm(cfg)).invoke(
         {"context": context, "question": question, "papers": papers}
     )
-    answer = response.content
+    answer = clean_text(response.content)
     if OFF_TOPIC_REPLY in answer:
         return OFF_TOPIC_REPLY, []  # no sources for a refusal
     return answer, docs
@@ -310,7 +309,7 @@ def _process_uploads(files, cfg):
                     fields = extract_fields_llm(make_llm(cfg), full_text)
                 else:
                     fields = extract_fields_heuristic(full_text)
-                row = {field: fields.get(field, "") for field in FIELDS}
+                row = {field: clean_text(fields.get(field, "")) for field in FIELDS}
                 row["Source_file"] = uploaded_file.name
 
                 st.session_state.extra_rows.append(row)
