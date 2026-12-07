@@ -62,6 +62,8 @@ Title, Authors, Year, Journal, Methodology, Results, Limitations.
 Return ONLY a valid JSON object with those seven keys. Use "unknown" for any
 field you cannot determine. Keep Methodology, Results and Limitations concise
 (2-4 sentences each).
+Write maths with plain Unicode symbols, not LaTeX, so it reads in a table
+and a CSV file: β₁ = 0.9, O(1/√T), x², ≤, ≥, ≈, ∑, ∞, θ, ∇f(x).
 
 --- PAPER TEXT START ---
 {paper_text}
