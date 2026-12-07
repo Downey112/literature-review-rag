@@ -20,7 +20,7 @@ Configuration (any of these, checked in order):
 """
 
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pandas as pd
 import streamlit as st
@@ -91,7 +91,7 @@ def answer_with_llm(cfg, retriever, question: str):
     """RAG answer: retrieve top passages, then let the LLM answer with them."""
     docs = retriever.invoke(question)[:4]
     context = "\n\n---\n\n".join(
-        f"[{Path(d.metadata.get('source', 'unknown')).name}]\n{d.page_content}"
+        f"[{PureWindowsPath(d.metadata.get('source', 'unknown')).name}]\n{d.page_content}"
         for d in docs
     )
     llm = ChatOpenAI(
@@ -111,7 +111,7 @@ def answer_retrieval_only(retriever, question: str):
     passages = []
     for i, doc in enumerate(docs, 1):
         snippet = doc.page_content[:600].strip()
-        src = Path(doc.metadata.get("source", "unknown")).name
+        src = PureWindowsPath(doc.metadata.get("source", "unknown")).name
         passages.append(f"**{i}. {src}**\n\n> {snippet}")
     header = (
         "No LLM API key is set, so here are the most relevant passages "
@@ -138,7 +138,7 @@ def main():
     st.header("Literature Review Matrix")
     if CSV_PATH.exists():
         df = pd.read_csv(CSV_PATH)
-        st.dataframe(df, use_container_width=True)
+        st.dataframe(df, width="stretch")
         st.download_button(
             "Download matrix (CSV)",
             data=df.to_csv(index=False).encode("utf-8"),
@@ -190,7 +190,7 @@ def main():
                         answer, docs = answer_retrieval_only(retriever, question)
                     sources = sorted(
                         {
-                            Path(d.metadata.get("source", "unknown")).name
+                            PureWindowsPath(d.metadata.get("source", "unknown")).name
                             for d in docs
                         }
                     )
