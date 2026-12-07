@@ -1029,14 +1029,63 @@ def _render_upload_controls(cfg):
     _render_mendeley_controls(cfg)
 
 
+# Theme ground colours from .streamlit/config.toml, as "r, g, b".
+THEME_GROUND = {"light": "247, 245, 239", "dark": "23, 26, 24"}
+GRAIN_SVG = (
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' "
+    "viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence "
+    "type='fractalNoise' baseFrequency='.8' numOctaves='3' "
+    "stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' "
+    "height='100%25' filter='url(%23n)' opacity='.06'/%3E%3C/svg%3E"
+)
+BACKGROUND_CSS = """
+<style>
+/* Study-room photo (static/study-room.jpg, pre-blurred) behind a veil in
+   the theme's ground colour, plus faint paper grain. The reading column
+   sits on a near-opaque panel, so text contrast matches the plain theme. */
+.stApp { isolation: isolate; }
+.stApp::before {
+    content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+    background:
+        linear-gradient(rgba(GROUND, .58), rgba(GROUND, .58)),
+        url("GRAIN"),
+        url("app/static/study-room.jpg") center / cover no-repeat;
+}
+[data-testid="stAppViewContainer"] {
+    position: relative; z-index: 1; background: transparent;
+}
+[data-testid="stHeader"] { background: transparent; }
+[data-testid="stMainBlockContainer"] {
+    background: rgba(GROUND, .94);
+    border-radius: 0.75rem;
+    box-shadow: 0 0 0 1px rgba(127, 127, 127, .18), 0 8px 32px rgba(0, 0, 0, .12);
+    margin-top: 3.5rem;
+    margin-bottom: 2rem;
+    padding-top: 3rem;
+}
+[data-testid="stBottom"] > div { background: transparent; }
+/* Streamlit fades captions to 0.6 opacity (3.95:1 on the light
+   ground); 0.72 keeps them secondary but above 4.5:1 contrast. */
+[data-testid="stCaptionContainer"] { opacity: .72 !important; }
+@media (prefers-reduced-transparency: reduce) {
+    [data-testid="stMainBlockContainer"] { background: rgb(GROUND); }
+}
+</style>
+"""
+
+
+def _inject_background_css():
+    """Add the study-room background, coloured for the active theme."""
+    theme = getattr(st.context.theme, "type", None) or "light"
+    ground = THEME_GROUND.get(theme, THEME_GROUND["light"])
+    st.html(BACKGROUND_CSS.replace("GROUND", ground).replace("GRAIN", GRAIN_SVG))
+
 
 def main():
     st.set_page_config(
         page_title="Literature Review Matrix and Paper Q&A", layout="centered"
     )
-    # Streamlit fades captions to 0.6 opacity (3.95:1 on the light ground);
-    # 0.72 keeps them secondary but above 4.5:1 contrast.
-    st.html("<style>[data-testid='stCaptionContainer']{opacity:.72 !important}</style>")
+    _inject_background_css()
     _init_state()
     cfg = get_llm_config()
 
@@ -1097,6 +1146,12 @@ def main():
         st.markdown(
             "Use your own papers: [follow the README setup]"
             "(https://github.com/Downey112/literature-review-rag)"
+        )
+        st.caption(
+            'Background: ["NTU Main Library 24-Hour Study Room"]'
+            "(https://commons.wikimedia.org/wiki/File:NTU_Main_Library_24-Hour_Study_Room.jpg) "
+            "by midnightbreakfastcafe, "
+            "[CC BY 2.0](https://creativecommons.org/licenses/by/2.0/)"
         )
 
     ask_tab, read_tab = st.tabs(
