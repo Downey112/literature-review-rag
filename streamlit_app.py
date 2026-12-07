@@ -465,6 +465,7 @@ def _clear_mendeley_session():
     st.session_state.pop("mendeley_access_token", None)
     st.session_state.pop("mendeley_folders_cache", None)
     st.session_state.pop("mendeley_documents_cache", None)
+    st.session_state.pop("mendeley_pdf_ids_cache", None)
 
 
 def _handle_mendeley_oauth(cfg):
@@ -636,7 +637,7 @@ def _mendeley_fetch_documents(folder_id):
     if cache_key in cache:
         return cache[cache_key]
 
-    params = {"limit": 200, "view": "bib"}
+    params = {"limit": 200, "view": "all"}
     if folder_id is not None:
         params["folder_id"] = folder_id
     documents = _mendeley_get_paginated(
@@ -648,6 +649,30 @@ def _mendeley_fetch_documents(folder_id):
         return None
     cache[cache_key] = documents
     return documents
+
+
+def _is_pdf_file(entry) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    mime = str(entry.get("mime_type") or "").lower()
+    name = str(entry.get("file_name") or "").lower()
+    return "pdf" in mime or name.endswith(".pdf")
+
+
+def _mendeley_pdf_document_ids():
+    """Ids of library documents that have a PDF file, from GET /files."""
+    if "mendeley_pdf_ids_cache" in st.session_state:
+        return st.session_state.mendeley_pdf_ids_cache
+    files = _mendeley_get_paginated(
+        f"{MENDELEY_API_BASE}/files",
+        {"Accept": "application/vnd.mendeley-file.1+json"},
+        params={"limit": 200},
+    )
+    if files is None:
+        return None
+    ids = {str(f.get("document_id")) for f in files if _is_pdf_file(f)}
+    st.session_state.mendeley_pdf_ids_cache = ids
+    return ids
 
 
 def _safe_pdf_filename(name: str, title: str = "") -> str:
@@ -701,7 +726,7 @@ def _mendeley_download_pdf(document_id: str, title: str):
             entry
             for entry in files
             if isinstance(entry, dict)
-            and str(entry.get("mime_type") or "").lower() == "application/pdf"
+            and _is_pdf_file(entry)
         ),
         None,
     )
@@ -880,13 +905,24 @@ def _render_mendeley_controls(cfg):
     if documents is None:
         return
 
+    pdf_ids = _mendeley_pdf_document_ids()
+    if pdf_ids is None:
+        return
     attached_documents = [
         document
         for document in documents
-        if isinstance(document, dict) and document.get("file_attached") is True
+        if isinstance(document, dict)
+        and (
+            str(document.get("id")) in pdf_ids
+            or document.get("file_attached") is True
+        )
     ]
     if not attached_documents:
-        st.info("No papers in this folder have a PDF attached.")
+        st.info(
+            "No papers in this folder have a PDF stored in Mendeley. In "
+            "Mendeley Reference Manager, open the paper and check its PDF "
+            "has synced to the cloud, then press Disconnect and connect again."
+        )
         return
 
     already_imported = st.session_state.uploaded_ids
