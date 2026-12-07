@@ -66,7 +66,7 @@ EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 
 DEFAULT_BASE_URL = "https://api.ilmu.ai/v1"
 DEFAULT_MODEL = "ilmu-glm-5.3"
-MAX_SESSION_PDFS = 5
+MAX_SESSION_PDFS = 10
 MAX_MENDELEY_PDF_BYTES = 20 * 1024 * 1024
 MAX_PASSWORD_ATTEMPTS = 5
 UPLOAD_PASSWORD_INPUT_KEY = "_upload_password_input"
