@@ -17,6 +17,10 @@ Built with Streamlit, LangChain, FAISS, sentence-transformers
 - **RAG chatbot** — questions answered from retrieved passages only,
   with the source files cited. Falls back to retrieval-only mode
   (relevant passages, verbatim) if no API key is set.
+- **Upload your own PDFs** — up to 5 per browser session; each is added to
+  the matrix and the search index for that session only (nothing is saved).
+- **New chat** — start a fresh conversation without losing uploaded papers.
+- **Light and dark themes** — follows the system setting.
 - **Sample corpus included** — three classic ML papers from arXiv
   (Attention Is All You Need, Word2Vec, Adam).
 
