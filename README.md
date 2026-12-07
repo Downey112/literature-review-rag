@@ -19,11 +19,11 @@ Built with Streamlit, LangChain, FAISS, sentence-transformers
   get a short refusal. Maths is rendered as LaTeX. Falls back to
   retrieval-only mode (relevant passages, verbatim) if no API key is set.
 - **Password-protected PDF uploads** — set `UPLOAD_PASSWORD` to enable
-  uploads (up to 5 PDFs per browser session; nothing is saved). Without it,
+  uploads (up to 10 PDFs per browser session; nothing is saved). Without it,
   uploads are turned off.
 - **Connect Mendeley** — after unlocking uploads, sign in with Mendeley,
   pick a folder and import papers that have a PDF attached (they share the
-  5-PDF session limit). Title, authors, year and journal come from Mendeley.
+  10-PDF session limit). Title, authors, year and journal come from Mendeley.
 - **Study-room background** — a softened photo under a theme-coloured veil.
 - **New chat** — start a fresh conversation without losing uploaded papers.
 - **Light and dark themes** — follows the system setting.
