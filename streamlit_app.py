@@ -8,6 +8,7 @@ The website: a Streamlit app for a literature review matrix + RAG chatbot.
   Maths in answers is written as LaTeX and rendered by Streamlit (KaTeX).
 - Accepts password-protected, session-only PDF uploads for matrix extraction
   and retrieval. The app starts empty.
+- Accepts PDFs from Mendeley collections after owner OAuth authorization.
 
 Configuration (any of these, checked in order):
   1. Streamlit secrets (Settings > Secrets on Streamlit Community Cloud):
@@ -15,17 +16,28 @@ Configuration (any of these, checked in order):
        LLM_BASE_URL = "https://api.ilmu.ai/v1"
        LLM_MODEL = "ilmu-glm-5.3"
        UPLOAD_PASSWORD = "choose_a_password"
+       MENDELEY_CLIENT_ID = "..."
+       MENDELEY_CLIENT_SECRET = "..."
+       MENDELEY_REDIRECT_URI = "https://..."
   2. A .env file in the project root with the same variable names.
   3. Environment variables.
 """
 
+import base64
+import hashlib
 import hmac
 import io
+import json
 import os
 from pathlib import Path, PureWindowsPath
+import re
+import secrets
+import time
+from urllib.parse import urlencode, urlparse
 
 import ftfy
 import pandas as pd
+import requests
 import streamlit as st
 from dotenv import load_dotenv
 from pypdf import PdfReader
@@ -55,8 +67,13 @@ EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 DEFAULT_BASE_URL = "https://api.ilmu.ai/v1"
 DEFAULT_MODEL = "ilmu-glm-5.3"
 MAX_SESSION_PDFS = 5
+MAX_MENDELEY_PDF_BYTES = 20 * 1024 * 1024
 MAX_PASSWORD_ATTEMPTS = 5
 UPLOAD_PASSWORD_INPUT_KEY = "_upload_password_input"
+
+MENDELEY_AUTHORIZE_URL = "https://api.mendeley.com/oauth/authorize"
+MENDELEY_TOKEN_URL = "https://api.mendeley.com/oauth/token"
+MENDELEY_API_BASE = "https://api.mendeley.com"
 
 SUGGESTED_QUESTIONS = [
     "What methods do these papers use?",
@@ -80,7 +97,7 @@ def clean_text(text) -> str:
 
 
 def get_llm_config() -> dict:
-    """Collect LLM and upload settings from secrets, .env, or the environment."""
+    """Collect LLM, upload, and Mendeley settings from secrets, .env, or the environment."""
     load_dotenv()
 
     def pick(name: str, default=None):
@@ -96,6 +113,9 @@ def get_llm_config() -> dict:
         "base_url": pick("LLM_BASE_URL", DEFAULT_BASE_URL),
         "model": pick("LLM_MODEL", DEFAULT_MODEL),
         "upload_password": pick("UPLOAD_PASSWORD"),
+        "mendeley_client_id": pick("MENDELEY_CLIENT_ID"),
+        "mendeley_client_secret": pick("MENDELEY_CLIENT_SECRET"),
+        "mendeley_redirect_uri": pick("MENDELEY_REDIRECT_URI"),
     }
 
 
@@ -183,7 +203,7 @@ def answer_with_llm(cfg, retriever, question: str, papers: str):
     )
     answer = clean_text(response.content)
     if OFF_TOPIC_REPLY in answer:
-        return OFF_TOPIC_REPLY, []  # no sources for a refusal
+        return OFF_TOPIC_REPLY, []
     return answer, docs
 
 
@@ -251,20 +271,25 @@ def _combined_matrix(base_df):
     return combined
 
 
-def _process_uploads(files, cfg):
-    """Extract matrix rows and chunks for PDFs not processed yet this session."""
+def _process_uploads(items, cfg):
+    """Extract matrix rows and chunks for plain PDF items not processed yet.
+
+    Each item has name (str), data (bytes), file_id (str), and optional
+    metadata (dict).
+    """
     processed_ids = st.session_state.processed_ids
     uploaded_ids = st.session_state.uploaded_ids
 
-    accepted, overflow = [], False
-    for uploaded_file in files:
-        file_id = f"{uploaded_file.name}:{uploaded_file.size}"
+    accepted = []
+    overflow = False
+    for item in items:
+        file_id = item["file_id"]
         if file_id not in uploaded_ids:
             if len(uploaded_ids) >= MAX_SESSION_PDFS:
                 overflow = True
                 continue
             uploaded_ids.add(file_id)
-        accepted.append((uploaded_file, file_id))
+        accepted.append(item)
 
     if overflow:
         st.warning(f"Only the first {MAX_SESSION_PDFS} PDFs are used in this session.")
@@ -273,14 +298,17 @@ def _process_uploads(files, cfg):
         chunk_size=CHUNK_SIZE, chunk_overlap=CHUNK_OVERLAP
     )
 
-    for uploaded_file, file_id in accepted:
+    for item in accepted:
+        name = item["name"]
+        file_id = item["file_id"]
         if file_id in processed_ids:
             continue
+
         # Record the attempt so reruns don't reprocess a bad file.
         processed_ids.add(file_id)
         try:
-            with st.status(f"Reading {uploaded_file.name}...") as status:
-                reader = PdfReader(io.BytesIO(uploaded_file.getvalue()))
+            with st.status(f"Reading {name}...") as status:
+                reader = PdfReader(io.BytesIO(item["data"]))
                 page_docs = []
                 for i, page in enumerate(reader.pages):
                     text = clean_text(page.extract_text() or "")
@@ -288,40 +316,50 @@ def _process_uploads(files, cfg):
                         page_docs.append(
                             Document(
                                 page_content=text,
-                                metadata={"source": uploaded_file.name, "page": i},
+                                metadata={"source": name, "page": i},
                             )
                         )
                 full_text = "\n\n".join(d.page_content for d in page_docs).strip()
 
                 if not full_text:
                     status.update(
-                        label=f"Skipped {uploaded_file.name}: no text found",
+                        label=f"Skipped {name}: no text found",
                         state="error",
                     )
                     st.warning(
-                        f"{uploaded_file.name}: no text found. It may be a "
+                        f"{name}: no text found. It may be a "
                         "scanned PDF; try one with selectable text."
                     )
                     continue
 
-                status.update(label=f"Extracting fields from {uploaded_file.name}...")
+                status.update(label=f"Extracting fields from {name}...")
                 if cfg["api_key"]:
                     fields = extract_fields_llm(make_llm(cfg), full_text)
                 else:
                     fields = extract_fields_heuristic(full_text)
-                row = {field: clean_text(fields.get(field, "")) for field in FIELDS}
-                row["Source_file"] = uploaded_file.name
 
+                row = {field: clean_text(fields.get(field, "")) for field in FIELDS}
+                metadata = item.get("metadata") or {}
+                for field in ("Title", "Authors", "Year", "Journal"):
+                    value = metadata.get(field)
+                    if (
+                        field in FIELDS
+                        and value is not None
+                        and str(value).strip()
+                    ):
+                        row[field] = clean_text(str(value).strip())
+
+                row["Source_file"] = name
                 st.session_state.extra_rows.append(row)
                 st.session_state.uploaded_chunks.extend(
                     splitter.split_documents(page_docs)
                 )
                 st.session_state.session_store_dirty = True
-                status.update(label=f"Added {uploaded_file.name}", state="complete")
-            st.toast(f"Added {uploaded_file.name}", icon=":material/check_circle:")
+                status.update(label=f"Added {name}", state="complete")
+            st.toast(f"Added {name}", icon=":material/check_circle:")
         except Exception as exc:  # noqa: BLE001
             st.error(
-                f"Could not read {uploaded_file.name}. Check that it is a "
+                f"Could not read {name}. Check that it is a "
                 "readable PDF with selectable text, then upload it again. "
                 f"Details: {exc}"
             )
@@ -375,6 +413,374 @@ def _get_active_retriever():
         return None
 
 
+# ---------------------------------------------------------------------------
+# Mendeley OAuth and API
+# ---------------------------------------------------------------------------
+
+
+def _make_mendeley_state(client_secret: str) -> str:
+    payload = {
+        "ts": int(time.time()),
+        "nonce": secrets.token_urlsafe(8),
+    }
+    payload_bytes = json.dumps(
+        payload, separators=(",", ":"), sort_keys=True
+    ).encode("utf-8")
+    payload_b64 = base64.urlsafe_b64encode(payload_bytes).rstrip(b"=").decode("ascii")
+    signature = hmac.new(
+        client_secret.encode("utf-8"),
+        payload_b64.encode("ascii"),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{payload_b64}.{signature}"
+
+
+def _verify_mendeley_state(state: str, client_secret: str) -> bool:
+    try:
+        payload_b64, supplied_signature = state.split(".", 1)
+        padding = "=" * (-len(payload_b64) % 4)
+        payload_bytes = base64.urlsafe_b64decode(payload_b64 + padding)
+        payload = json.loads(payload_bytes.decode("utf-8"))
+        timestamp = int(payload["ts"])
+        nonce = str(payload["nonce"])
+    except (ValueError, TypeError, KeyError, json.JSONDecodeError):
+        return False
+
+    if not nonce:
+        return False
+
+    expected_signature = hmac.new(
+        client_secret.encode("utf-8"),
+        payload_b64.encode("ascii"),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(expected_signature, supplied_signature):
+        return False
+
+    now = int(time.time())
+    return now - 600 <= timestamp <= now
+
+
+def _clear_mendeley_session():
+    st.session_state.pop("mendeley_access_token", None)
+    st.session_state.pop("mendeley_folders_cache", None)
+    st.session_state.pop("mendeley_documents_cache", None)
+
+
+def _handle_mendeley_oauth(cfg):
+    """Handle the OAuth return before rendering upload controls."""
+    client_id = cfg["mendeley_client_id"]
+    client_secret = cfg["mendeley_client_secret"]
+    redirect_uri = cfg["mendeley_redirect_uri"]
+
+    # A callback must not be interpreted when this deployment is unconfigured.
+    if not client_id or not client_secret or not redirect_uri:
+        return
+
+    code = st.query_params.get("code")
+    state = st.query_params.get("state")
+    oauth_error = st.query_params.get("error")
+
+    if oauth_error:
+        st.query_params.clear()
+        if oauth_error == "access_denied":
+            st.error("Mendeley connection cancelled. Connect again to retry.")
+        else:
+            st.error("Mendeley authorization failed. Connect again to retry.")
+        return
+
+    if code is None and state is None:
+        return
+
+    # Clear early: an authorization code can be exchanged only once.
+    st.query_params.clear()
+
+    if not code or not state:
+        st.error("Mendeley authorization failed. Connect again.")
+        return
+    if not _verify_mendeley_state(str(state), str(client_secret)):
+        st.error("Mendeley authorization expired or invalid. Connect again.")
+        return
+
+    try:
+        response = requests.post(
+            MENDELEY_TOKEN_URL,
+            data={
+                "grant_type": "authorization_code",
+                "code": str(code),
+                "redirect_uri": redirect_uri,
+            },
+            auth=(client_id, client_secret),
+            timeout=30,
+        )
+        response.raise_for_status()
+        token_data = response.json()
+        access_token = token_data.get("access_token")
+        if not access_token:
+            raise ValueError("The token response did not contain access_token.")
+        st.session_state["mendeley_access_token"] = access_token
+        st.session_state.uploads_unlocked = True
+    except (requests.RequestException, ValueError, TypeError):
+        st.error("Could not connect to Mendeley. Try connecting again.")
+
+
+def _mendeley_unauthorized():
+    _clear_mendeley_session()
+    st.error("Mendeley session expired, connect again.")
+
+
+def _mendeley_request(method: str, url: str, headers: dict, params=None):
+    token = st.session_state.get("mendeley_access_token")
+    if not token:
+        return None
+
+    request_headers = dict(headers)
+    request_headers["Authorization"] = f"Bearer {token}"
+
+    try:
+        response = requests.request(
+            method,
+            url,
+            headers=request_headers,
+            params=params,
+            timeout=30,
+        )
+    except requests.RequestException:
+        st.error("Could not reach Mendeley. Check your connection and try again.")
+        return None
+
+    if response.status_code == 401:
+        _mendeley_unauthorized()
+        return None
+    if not response.ok:
+        st.error("Mendeley could not complete the request. Try again.")
+        return None
+    return response
+
+
+def _mendeley_get_paginated(url: str, headers: dict, params=None):
+    items = []
+    next_url = url
+    first_params = params
+
+    while next_url:
+        response = _mendeley_request("GET", next_url, headers, params=first_params)
+        if response is None:
+            return None
+        first_params = None
+
+        try:
+            page_items = response.json()
+        except (TypeError, ValueError):
+            st.error("Mendeley returned an unreadable response. Try again.")
+            return None
+        if not isinstance(page_items, list):
+            st.error("Mendeley returned an unexpected response. Try again.")
+            return None
+        items.extend(page_items)
+        next_url = response.links.get("next", {}).get("url")
+
+    return items
+
+
+def _mendeley_folder_name(folder):
+    return str(folder.get("name") or "Untitled folder").strip()
+
+
+def _mendeley_fetch_folders():
+    if "mendeley_folders_cache" in st.session_state:
+        return st.session_state.mendeley_folders_cache
+
+    folders = _mendeley_get_paginated(
+        f"{MENDELEY_API_BASE}/folders",
+        {"Accept": "application/vnd.mendeley-folder.1+json"},
+        params={"limit": 200},
+    )
+    if folders is None:
+        return None
+    st.session_state.mendeley_folders_cache = folders
+    return folders
+
+
+def _format_mendeley_authors(authors):
+    formatted = []
+    for author in authors or []:
+        if not isinstance(author, dict):
+            continue
+        last_name = str(author.get("last_name") or "").strip()
+        first_name = str(author.get("first_name") or "").strip()
+        if last_name and first_name:
+            formatted.append(f"{last_name}, {first_name[0]}.")
+        elif last_name:
+            formatted.append(last_name)
+        elif first_name:
+            formatted.append(first_name)
+    return "; ".join(formatted)
+
+
+def _mendeley_document_label(document):
+    title = str(document.get("title") or "Untitled").strip()
+    year = str(document.get("year") or "").strip()
+    source = str(document.get("source") or "").strip()
+    parts = [title]
+    if year:
+        parts.append(year)
+    if source:
+        parts.append(source)
+    return " · ".join(parts)
+
+
+def _mendeley_fetch_documents(folder_id):
+    cache_key = str(folder_id) if folder_id is not None else "__all__"
+    cache = st.session_state.setdefault("mendeley_documents_cache", {})
+    if cache_key in cache:
+        return cache[cache_key]
+
+    params = {"limit": 200, "view": "bib"}
+    if folder_id is not None:
+        params["folder_id"] = folder_id
+    documents = _mendeley_get_paginated(
+        f"{MENDELEY_API_BASE}/documents",
+        {"Accept": "application/vnd.mendeley-document.1+json"},
+        params=params,
+    )
+    if documents is None:
+        return None
+    cache[cache_key] = documents
+    return documents
+
+
+def _safe_pdf_filename(name: str, title: str = "") -> str:
+    candidate = str(name or "").strip()
+    if not candidate:
+        candidate = f"{str(title or 'Untitled')[:60].strip()}.pdf"
+    candidate = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", candidate)
+    candidate = candidate.strip().rstrip(". ")
+    if not candidate:
+        candidate = "Mendeley paper.pdf"
+    if not candidate.lower().endswith(".pdf"):
+        candidate += ".pdf"
+    return candidate[:180]
+
+
+def _mendeley_download_pdf(document_id: str, title: str):
+    token = st.session_state.get("mendeley_access_token")
+    if not token:
+        return None, None
+
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.mendeley-file.1+json",
+    }
+    try:
+        files_response = requests.get(
+            f"{MENDELEY_API_BASE}/files",
+            headers=headers,
+            params={"document_id": document_id},
+            timeout=30,
+        )
+    except requests.RequestException:
+        st.error("Could not reach Mendeley. Check your connection and try again.")
+        return None, None
+
+    if files_response.status_code == 401:
+        _mendeley_unauthorized()
+        return None, None
+    if not files_response.ok:
+        st.error("Mendeley could not find the paper files. Try again.")
+        return None, None
+
+    try:
+        files = files_response.json()
+    except (TypeError, ValueError):
+        st.error("Mendeley returned an unreadable file response. Try again.")
+        return None, None
+
+    pdf_entry = next(
+        (
+            entry
+            for entry in files
+            if isinstance(entry, dict)
+            and str(entry.get("mime_type") or "").lower() == "application/pdf"
+        ),
+        None,
+    )
+    if not pdf_entry:
+        return None, None
+
+    file_id = pdf_entry.get("id")
+    if not file_id:
+        return None, None
+
+    try:
+        # Requests removes Authorization when following a cross-host redirect.
+        download_response = requests.get(
+            f"{MENDELEY_API_BASE}/files/{file_id}",
+            headers={"Authorization": f"Bearer {token}"},
+            allow_redirects=True,
+            timeout=30,
+            stream=True,
+        )
+    except requests.RequestException:
+        st.error("Could not download the Mendeley PDF. Try again.")
+        return None, None
+
+    response_host = urlparse(download_response.url).hostname
+    if download_response.status_code == 401:
+        if response_host == "api.mendeley.com":
+            _mendeley_unauthorized()
+        else:
+            st.error("Mendeley could not provide the PDF download. Try again.")
+        download_response.close()
+        return None, None
+    if not download_response.ok:
+        st.error("Mendeley could not download the PDF. Try again.")
+        download_response.close()
+        return None, None
+
+    content_length = download_response.headers.get("Content-Length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_MENDELEY_PDF_BYTES:
+                st.error(
+                    f"{title}: PDF exceeds the 20 MB limit and was not imported."
+                )
+                download_response.close()
+                return None, None
+        except ValueError:
+            pass
+
+    chunks = []
+    actual_size = 0
+    try:
+        for chunk in download_response.iter_content(chunk_size=1024 * 1024):
+            if not chunk:
+                continue
+            actual_size += len(chunk)
+            if actual_size > MAX_MENDELEY_PDF_BYTES:
+                st.error(
+                    f"{title}: PDF exceeds the 20 MB limit and was not imported."
+                )
+                return None, None
+            chunks.append(chunk)
+    except requests.RequestException:
+        st.error("The Mendeley PDF download failed. Try again.")
+        return None, None
+    finally:
+        download_response.close()
+
+    filename = _safe_pdf_filename(
+        pdf_entry.get("file_name") or pdf_entry.get("name"),
+        title,
+    )
+    return filename, b"".join(chunks)
+
+
+def _mendeley_disconnect():
+    _clear_mendeley_session()
+    st.rerun()
+
+
 def _init_state():
     defaults = {
         "messages": [],
@@ -387,10 +793,173 @@ def _init_state():
         "session_store_dirty": False,
         "uploads_unlocked": False,
         "upload_password_attempts": 0,
+        "mendeley_documents_cache": {},
+        "mendeley_picker_epoch": 0,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value
+
+
+def _render_mendeley_controls(cfg):
+    if not st.session_state.get("uploads_unlocked"):
+        return
+
+    client_id = cfg["mendeley_client_id"]
+    client_secret = cfg["mendeley_client_secret"]
+    redirect_uri = cfg["mendeley_redirect_uri"]
+    if not client_id or not client_secret or not redirect_uri:
+        return
+
+    st.subheader("Connect Mendeley")
+    token = st.session_state.get("mendeley_access_token")
+
+    if not token:
+        state = _make_mendeley_state(str(client_secret))
+        authorize_params = urlencode(
+            {
+                "client_id": client_id,
+                "redirect_uri": redirect_uri,
+                "response_type": "code",
+                "scope": "all",
+                "state": state,
+            }
+        )
+        st.link_button(
+            "Connect Mendeley",
+            url=f"{MENDELEY_AUTHORIZE_URL}?{authorize_params}",
+            icon=":material/link:",
+        )
+        st.caption("Sign-in continues in a new tab.")
+        return
+
+    st.caption(
+        "Your Mendeley sign-in lasts this browser session only. PDFs you import "
+        "are not saved."
+    )
+    if cfg["api_key"]:
+        st.caption(
+            f"Their text is sent to the LLM ({cfg['model']}) to fill the "
+            "matrix and answer questions."
+        )
+
+    if st.button("Disconnect Mendeley", icon=":material/link_off:"):
+        _mendeley_disconnect()
+
+    folders = _mendeley_fetch_folders()
+    if folders is None:
+        return
+
+    folders_by_id = {
+        str(folder["id"]): folder
+        for folder in folders
+        if isinstance(folder, dict) and folder.get("id")
+    }
+    name_counts = {}
+    for folder in folders_by_id.values():
+        name = _mendeley_folder_name(folder)
+        name_counts[name] = name_counts.get(name, 0) + 1
+
+    def folder_label(folder_id):
+        if folder_id is None:
+            return "All documents"
+        folder = folders_by_id[str(folder_id)]
+        name = _mendeley_folder_name(folder)
+        if name_counts[name] > 1:
+            return f"{name} · {str(folder_id)[:8]}"
+        return name
+
+    folder_options = [None, *folders_by_id.keys()]
+    selected_folder_id = st.selectbox(
+        "Mendeley folder",
+        folder_options,
+        format_func=folder_label,
+    )
+
+    documents = _mendeley_fetch_documents(selected_folder_id)
+    if documents is None:
+        return
+
+    attached_documents = [
+        document
+        for document in documents
+        if isinstance(document, dict) and document.get("file_attached") is True
+    ]
+    if not attached_documents:
+        st.info("No papers in this folder have a PDF attached.")
+        return
+
+    already_imported = st.session_state.uploaded_ids
+    available_documents = {
+        str(document["id"]): document
+        for document in attached_documents
+        if document.get("id")
+        and f"mendeley:{document['id']}" not in already_imported
+    }
+    if not available_documents:
+        st.info("All papers with attached PDFs in this folder were already imported.")
+        return
+
+    slots_left = max(0, MAX_SESSION_PDFS - len(already_imported))
+    st.caption(f"{slots_left} PDF slot{'s' if slots_left != 1 else ''} left")
+    if slots_left == 0:
+        st.info("The session PDF limit has been reached.")
+        return
+
+    selected_document_ids = st.multiselect(
+        "Papers with PDF attachments",
+        list(available_documents.keys()),
+        format_func=lambda document_id: _mendeley_document_label(
+            available_documents[document_id]
+        ),
+        max_selections=slots_left,
+        key=f"mendeley_pick_{st.session_state.mendeley_picker_epoch}",
+    )
+
+    if st.button(
+        "Import selected papers",
+        icon=":material/download:",
+        disabled=not selected_document_ids,
+    ):
+        items = []
+        for document_id in selected_document_ids:
+            document = available_documents[document_id]
+            title = str(document.get("title") or "Untitled").strip()
+            with st.status(f"Downloading {title} from Mendeley...") as status:
+                filename, data = _mendeley_download_pdf(document_id, title)
+                if not data:
+                    status.update(
+                        label=f"Skipped {title}: no PDF available",
+                        state="error",
+                    )
+                    continue
+                status.update(label=f"Downloaded {filename}", state="complete")
+
+            metadata = {
+                "Title": title,
+                "Authors": _format_mendeley_authors(document.get("authors")),
+                "Year": (
+                    str(document.get("year")).strip()
+                    if document.get("year") is not None
+                    else ""
+                ),
+                "Journal": str(document.get("source") or "").strip(),
+            }
+            items.append(
+                {
+                    "name": filename,
+                    "data": data,
+                    "file_id": f"mendeley:{document_id}",
+                    "metadata": metadata,
+                }
+            )
+
+        if items:
+            _process_uploads(items, cfg)
+
+        # A fresh widget key clears old selections before max_selections changes.
+        st.session_state.mendeley_picker_epoch += 1
+        st.rerun()
 
 
 def _render_upload_controls(cfg):
@@ -433,6 +1002,7 @@ def _render_upload_controls(cfg):
         )
     with lock_col:
         if st.button("Lock uploads", icon=":material/lock:", width="stretch"):
+            _clear_mendeley_session()
             st.session_state.uploads_unlocked = False
             st.rerun()
 
@@ -445,7 +1015,19 @@ def _render_upload_controls(cfg):
     st.caption(privacy)
 
     if uploaded_files:
-        _process_uploads(uploaded_files, cfg)
+        items = [
+            {
+                "name": uploaded_file.name,
+                "data": uploaded_file.getvalue(),
+                "file_id": f"{uploaded_file.name}:{uploaded_file.size}",
+                "metadata": None,
+            }
+            for uploaded_file in uploaded_files
+        ]
+        _process_uploads(items, cfg)
+
+    _render_mendeley_controls(cfg)
+
 
 
 def main():
@@ -458,6 +1040,9 @@ def main():
     _init_state()
     cfg = get_llm_config()
 
+    # OAuth callback handling happens before upload controls render.
+    _handle_mendeley_oauth(cfg)
+
     base_df = None
     if CSV_PATH.exists():
         try:
@@ -469,10 +1054,8 @@ def main():
                 f"Details: {exc}"
             )
 
-    # ------------------------------ Header --------------------------------
     st.title("Literature review matrix and paper Q&A")
     fact_line = st.empty()
-
     _render_upload_controls(cfg)
 
     df = _combined_matrix(base_df)
@@ -487,7 +1070,6 @@ def main():
             f"{paper_count} {label} · {len(FIELDS)} fields extracted per paper"
         )
 
-    # ------------------------------ Sidebar -------------------------------
     with st.sidebar:
         st.title("About this app")
         if cfg["api_key"]:
@@ -507,7 +1089,7 @@ def main():
 
         st.subheader("How it works")
         st.markdown(
-            "1. Unlock uploads with the password and add PDFs.\n"
+            "1. Unlock uploads with the password, then add PDFs or connect Mendeley.\n"
             "2. The app extracts the matrix fields and indexes each paper's text.\n"
             "3. Ask a question; answers use retrieved passages and show their "
             "sources."

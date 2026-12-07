@@ -8,3 +8,4 @@ pypdf>=4.0
 pandas>=2.0
 python-dotenv>=1.0
 ftfy>=6.2
+requests>=2.31

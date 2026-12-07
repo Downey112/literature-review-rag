@@ -21,6 +21,9 @@ Built with Streamlit, LangChain, FAISS, sentence-transformers
 - **Password-protected PDF uploads** — set `UPLOAD_PASSWORD` to enable
   uploads (up to 5 PDFs per browser session; nothing is saved). Without it,
   uploads are turned off.
+- **Connect Mendeley** — after unlocking uploads, sign in with Mendeley,
+  pick a folder and import papers that have a PDF attached (they share the
+  5-PDF session limit). Title, authors, year and journal come from Mendeley.
 - **New chat** — start a fresh conversation without losing uploaded papers.
 - **Light and dark themes** — follows the system setting.
 - **Starts empty** — no sample papers; add your own PDFs.
@@ -44,6 +47,25 @@ UPLOAD_PASSWORD=choose_a_password
 
 Any OpenAI-compatible endpoint works; the defaults target the ILMU API.
 
+### Connect Mendeley (optional)
+
+1. Register an app at https://dev.mendeley.com/myapps.html.
+2. Set its redirect URL to the address the app runs at, e.g.
+   `https://luqman-literature-review-rag.streamlit.app/` (or
+   `http://localhost:8501/` locally; use a second Mendeley app if one app
+   can't hold both).
+3. Add three more values to `.env` or Streamlit Secrets:
+
+```
+MENDELEY_CLIENT_ID=your_client_id
+MENDELEY_CLIENT_SECRET=your_client_secret
+MENDELEY_REDIRECT_URI=https://luqman-literature-review-rag.streamlit.app/
+```
+
+The Mendeley section only appears when all three are set and uploads are
+unlocked. The sign-in lasts for the browser session only, and imported PDFs
+are not saved.
+
 ## Usage
 
 ```bash
@@ -54,7 +76,7 @@ python build_matrix.py
 streamlit run streamlit_app.py
 ```
 
-On Streamlit Community Cloud, put the same four variables in the app's
+On Streamlit Community Cloud, put the same variables in the app's
 **Settings → Secrets** instead of `.env`.
 
 ## Project layout
@@ -67,3 +89,4 @@ On Streamlit Community Cloud, put the same four variables in the app's
 ├── streamlit_app.py          # the website (matrix + chatbot)
 └── requirements.txt
 ```
+
