@@ -69,9 +69,18 @@ country, a small sample or an untested condition). Base it on the paper
 itself, not general knowledge. Use "unknown" only when the text gives no
 basis at all.
 
-The text may be the start and the end of a long paper, joined by a
-"[... middle of the paper omitted ...]" marker. Limitations and future work
-are usually near the end.
+For Limitations, report the limitations the authors state. If they state
+none, write "Not stated by the authors." and then name any clear scope
+limits of the study (for example one dataset or one industry).
+
+The text may be the start and the end of a long paper, with passages from
+the middle that mention limitations or future work, joined by
+"[... part of the paper omitted ...]" markers. Limitations and future work
+are usually near the end. Write every field about the paper itself: never
+mention the provided text, truncation or omitted parts.
+
+If the document is not a research paper at all (for example an invoice,
+policy, letter or form), return "unknown" for every field.
 
 If the paper is a review or survey, Methodology is how the literature was
 searched and selected, Results are the review's main findings or themes, and
@@ -145,7 +154,14 @@ def load_documents(data_dir: Path):
 # end, so a long paper is sent as its start plus its end, not just its start.
 HEAD_CHARS = 16000
 TAIL_CHARS = 16000
-OMITTED_MARKER = "\n\n[... middle of the paper omitted ...]\n\n"
+OMITTED_MARKER = "\n\n[... part of the paper omitted ...]\n\n"
+MIDDLE_CHARS = 8000
+MIDDLE_WINDOW = 1200
+LIMITATION_WORDS = re.compile(
+    r"limitation|future (?:work|research|stud)|further (?:work|research|stud)"
+    r"|shortcoming|drawback",
+    re.IGNORECASE,
+)
 REFERENCES_HEADING = re.compile(
     r"^\s*(?:\d+\.?\s*)?(?:references|bibliography|reference list)\s*$",
     re.IGNORECASE | re.MULTILINE,
@@ -162,7 +178,38 @@ def prepare_paper_text(paper_text: str) -> str:
         text = text[: headings[-1].start()]
     if len(text) <= HEAD_CHARS + TAIL_CHARS:
         return text
-    return text[:HEAD_CHARS] + OMITTED_MARKER + text[-TAIL_CHARS:]
+    head, tail = text[:HEAD_CHARS], text[-TAIL_CHARS:]
+    middle = text[HEAD_CHARS:-TAIL_CHARS]
+    parts = [head]
+    # Discussion sections often hold the limitations, so keep middle
+    # passages that mention them, up to MIDDLE_CHARS in total.
+    budget, last_end = MIDDLE_CHARS, 0
+    for match in LIMITATION_WORDS.finditer(middle):
+        start = max(match.start() - MIDDLE_WINDOW, last_end)
+        end = min(match.end() + MIDDLE_WINDOW, len(middle))
+        if end <= start:
+            continue
+        if end - start > budget:
+            break
+        parts.append(middle[start:end])
+        budget -= end - start
+        last_end = end
+    parts.append(tail)
+    return OMITTED_MARKER.join(parts)
+
+
+def looks_empty(fields: dict) -> bool:
+    """True when no paper content was found (not a paper, or unreadable)."""
+    content = ("Title", "Methodology", "Results", "Limitations", "Research Gap")
+    return all(
+        str(fields.get(f, "unknown")).strip().lower().startswith("unknown")
+        for f in content
+    )
+
+
+def normalise_title(title: str) -> str:
+    """Lowercase letters and digits only, for spotting the same paper twice."""
+    return re.sub(r"[^a-z0-9]", "", str(title).lower())
 
 
 def _parse_json_object(content: str) -> dict:

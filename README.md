@@ -12,10 +12,17 @@ Built with Streamlit, LangChain, FAISS, sentence-transformers
 
 - **LLM-assisted extraction** — eight fields per paper:
   Title, Authors, Year, Journal, Methodology, Results, Limitations, Research Gap
-  (with a rule-based heuristic fallback if no API key is set).
-- **Literature matrix** — displayed as a table in the app + downloadable CSV.
+  (with a rule-based heuristic fallback if no API key is set). Long papers
+  are read from start and end (plus middle passages about limitations), with
+  the reference list dropped, so limitations and future work are not missed.
+  Files with no paper content (not a paper, or scanned) and duplicates of a
+  paper already added are skipped with a message.
+- **Literature matrix** — displayed as a table in the app + downloadable CSV
+  and Excel (.xlsx).
 - **RAG chatbot** — answers only questions about the uploaded papers, from
-  retrieved passages only, with the source files cited; off-topic questions
+  the matrix summaries of every paper plus retrieved passages (spread across
+  papers so one long paper can't crowd out the rest), with the source files
+  cited; off-topic questions
   get a short refusal. Maths is rendered as LaTeX. Falls back to
   retrieval-only mode (relevant passages, verbatim) if no API key is set.
 - **Password-protected PDF uploads** — set `UPLOAD_PASSWORD` to enable
