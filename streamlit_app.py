@@ -1294,6 +1294,41 @@ def _paper_list(df) -> str:
     return "\n".join(lines)
 
 
+EXCEL_WIDTHS = {
+    "Title": 40,
+    "Authors": 28,
+    "Year": 8,
+    "Journal": 28,
+    "Methodology": 55,
+    "Results": 55,
+    "Limitations": 55,
+    "Research Gap": 55,
+    "Source_file": 24,
+}
+
+
+def _matrix_to_excel(df):
+    """Return the matrix as .xlsx bytes: bold frozen header, wrapped text."""
+    from openpyxl.styles import Alignment, Font
+    from openpyxl.utils import get_column_letter
+
+    buffer = io.BytesIO()
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        df.to_excel(writer, index=False, sheet_name="Literature matrix")
+        sheet = writer.sheets["Literature matrix"]
+        sheet.freeze_panes = "A2"
+        for cell in sheet[1]:
+            cell.font = Font(bold=True)
+        for idx, col in enumerate(df.columns, start=1):
+            sheet.column_dimensions[get_column_letter(idx)].width = (
+                EXCEL_WIDTHS.get(col, 20)
+            )
+        for row in sheet.iter_rows(min_row=2):
+            for cell in row:
+                cell.alignment = Alignment(wrap_text=True, vertical="top")
+    return buffer.getvalue()
+
+
 def _render_matrix(df):
     if df.empty:
         st.info("No papers yet. Add a PDF to see its matrix row here.")
@@ -1343,6 +1378,13 @@ def _render_matrix(df):
         file_name="literature_matrix.csv",
         mime="text/csv",
         icon=":material/download:",
+    )
+    st.download_button(
+        "Download matrix as Excel",
+        data=_matrix_to_excel(df),
+        file_name="literature_matrix.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        icon=":material/table_view:",
     )
 
 
