@@ -62,9 +62,20 @@ exactly these eight fields:
 Title, Authors, Year, Journal, Methodology, Results, Limitations, Research Gap.
 
 Research Gap is what this paper leaves open: the unanswered question, missing
-data, untested setting or future work the authors point to, or that follows
-directly from its limitations. Base it on the paper itself, not general
-knowledge.
+data, untested setting or future work the authors point to. If the authors do
+not state future work, derive the gap from the limitations, scope or
+assumptions the paper itself describes (for example a single dataset, one
+country, a small sample or an untested condition). Base it on the paper
+itself, not general knowledge. Use "unknown" only when the text gives no
+basis at all.
+
+The text may be the start and the end of a long paper, joined by a
+"[... middle of the paper omitted ...]" marker. Limitations and future work
+are usually near the end.
+
+If the paper is a review or survey, Methodology is how the literature was
+searched and selected, Results are the review's main findings or themes, and
+Limitations and Research Gap are the gaps the review identifies in the field.
 
 Return ONLY a valid JSON object with those eight keys. Use "unknown" for any
 field you cannot determine. Keep Methodology, Results, Limitations and
@@ -130,23 +141,66 @@ def load_documents(data_dir: Path):
     return loaded
 
 
-def extract_fields_llm(llm, paper_text: str) -> dict:
-    """Ask the LLM to extract the eight fields; return a dict."""
-    max_chars = 12000  # truncate very long papers to stay in context
-    prompt = EXTRACTION_PROMPT.format(paper_text=paper_text[:max_chars])
+# How much paper text the LLM sees. Limitations and future work sit near the
+# end, so a long paper is sent as its start plus its end, not just its start.
+HEAD_CHARS = 16000
+TAIL_CHARS = 16000
+OMITTED_MARKER = "\n\n[... middle of the paper omitted ...]\n\n"
+REFERENCES_HEADING = re.compile(
+    r"^\s*(?:\d+\.?\s*)?(?:references|bibliography|reference list)\s*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def prepare_paper_text(paper_text: str) -> str:
+    """Drop the reference list, then keep the start and end of long papers."""
+    text = paper_text
+    headings = list(REFERENCES_HEADING.finditer(text))
+    # Only cut at a heading in the back half, so a "References" line in a
+    # table of contents does not wipe out the paper.
+    if headings and headings[-1].start() > len(text) * 0.5:
+        text = text[: headings[-1].start()]
+    if len(text) <= HEAD_CHARS + TAIL_CHARS:
+        return text
+    return text[:HEAD_CHARS] + OMITTED_MARKER + text[-TAIL_CHARS:]
+
+
+def _parse_json_object(content: str) -> dict:
+    """Parse the first JSON object in an LLM reply (handles fences and chatter)."""
+    content = content.strip()
     try:
-        response = llm.invoke(prompt)
-        content = response.content.strip()
-        if content.startswith("```"):  # strip markdown code fences
-            content = content.strip("`").lstrip("json").strip()
-        fields = json.loads(content)
-    except Exception as exc:  # noqa: BLE001
-        print(f"WARNING: LLM extraction failed ({exc}); using heuristics.")
-        return extract_fields_heuristic(paper_text)
-    return {f: str(fields.get(f, "unknown")) for f in FIELDS}
+        return json.loads(content)
+    except json.JSONDecodeError:
+        start, end = content.find("{"), content.rfind("}")
+        if start == -1 or end <= start:
+            raise
+        return json.loads(content[start : end + 1])
 
 
-def extract_fields_heuristic(paper_text: str) -> dict:
+def extract_fields_llm(llm, paper_text: str) -> dict:
+    """Ask the LLM to extract the eight fields; return a dict.
+
+    Retries once if the reply is not valid JSON. If both tries fail, falls
+    back to heuristics and says the LLM extraction failed.
+    """
+    prompt = EXTRACTION_PROMPT.format(paper_text=prepare_paper_text(paper_text))
+    last_error = None
+    for _attempt in range(2):
+        try:
+            response = llm.invoke(prompt)
+            fields = _parse_json_object(str(response.content))
+            if not isinstance(fields, dict):
+                raise ValueError("LLM reply is not a JSON object")
+            return {f: str(fields.get(f, "unknown")) for f in FIELDS}
+        except Exception as exc:  # noqa: BLE001
+            last_error = exc
+    print(f"WARNING: LLM extraction failed ({last_error}); using heuristics.")
+    return extract_fields_heuristic(paper_text, reason="LLM extraction failed")
+
+
+def extract_fields_heuristic(
+    paper_text: str, reason: str = "no LLM key set - heuristic mode"
+) -> dict:
     """Rule-based fallback: regex the obvious fields from the first page."""
     head = paper_text[:3000]
 
@@ -169,10 +223,10 @@ def extract_fields_heuristic(paper_text: str) -> dict:
         "Authors": authors,
         "Year": year.group(0) if year else "unknown",
         "Journal": "unknown",
-        "Methodology": "unknown (no LLM key set - heuristic mode)",
-        "Results": "unknown (no LLM key set - heuristic mode)",
-        "Limitations": "unknown (no LLM key set - heuristic mode)",
-        "Research Gap": "unknown (no LLM key set - heuristic mode)",
+        "Methodology": f"unknown ({reason})",
+        "Results": f"unknown ({reason})",
+        "Limitations": f"unknown ({reason})",
+        "Research Gap": f"unknown ({reason})",
     }
 
 

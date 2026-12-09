@@ -75,6 +75,9 @@ MENDELEY_AUTHORIZE_URL = "https://api.mendeley.com/oauth/authorize"
 MENDELEY_TOKEN_URL = "https://api.mendeley.com/oauth/token"
 MENDELEY_API_BASE = "https://api.mendeley.com"
 
+# Fewer readable characters per page than this suggests a scanned PDF.
+LOW_TEXT_CHARS_PER_PAGE = 400
+
 SUGGESTED_QUESTIONS = [
     "What methods do these papers use?",
     "Which limitations do the authors report?",
@@ -332,6 +335,15 @@ def _process_uploads(items, cfg):
                         "scanned PDF; try one with selectable text."
                     )
                     continue
+
+                page_count = max(len(reader.pages), 1)
+                if len(full_text) / page_count < LOW_TEXT_CHARS_PER_PAGE:
+                    st.warning(
+                        f"{name}: only a little text could be read from it, "
+                        "so some matrix fields may say unknown. Parts of it "
+                        "may be scanned images; a PDF with selectable text "
+                        "works best."
+                    )
 
                 status.update(label=f"Extracting fields from {name}...")
                 if cfg["api_key"]:
