@@ -10,8 +10,8 @@ Built with Streamlit, LangChain, FAISS, sentence-transformers
 
 ## Features
 
-- **LLM-assisted extraction** — seven fields per paper:
-  Title, Authors, Year, Journal, Methodology, Results, Limitations
+- **LLM-assisted extraction** — eight fields per paper:
+  Title, Authors, Year, Journal, Methodology, Results, Limitations, Research Gap
   (with a rule-based heuristic fallback if no API key is set).
 - **Literature matrix** — displayed as a table in the app + downloadable CSV.
 - **RAG chatbot** — answers only questions about the uploaded papers, from
