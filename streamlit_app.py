@@ -42,7 +42,16 @@ import streamlit as st
 from dotenv import load_dotenv
 from pypdf import PdfReader
 
-from build_matrix import (
+import importlib
+
+import build_matrix
+
+# Streamlit Cloud reruns this file with new code after a deploy, but keeps the
+# old build_matrix module in memory, so names added to it raise ImportError.
+# Reloading it on every run keeps both files in step.
+importlib.reload(build_matrix)
+
+from build_matrix import (  # noqa: E402
     CHUNK_OVERLAP,
     CHUNK_SIZE,
     FIELDS,
