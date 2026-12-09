@@ -78,11 +78,12 @@ MENDELEY_API_BASE = "https://api.mendeley.com"
 SUGGESTED_QUESTIONS = [
     "What methods do these papers use?",
     "Which limitations do the authors report?",
+    "What research gaps do these papers leave open?",
     "Summarise each paper's main result.",
 ]
 OFF_TOPIC_REPLY = (
     "I can only answer questions about the uploaded papers. "
-    "Try asking about their methods, results or limitations."
+    "Try asking about their methods, results, limitations or research gaps."
 )
 USER_AVATAR = ":material/person:"
 ASSISTANT_AVATAR = ":material/menu_book:"
@@ -1304,8 +1305,9 @@ def _render_matrix(df):
             "Select a paper", df["Title"].astype(str).tolist()
         )
         paper = df.loc[df["Title"].astype(str) == selected_title].iloc[0]
-        tabs = st.tabs(["Methodology", "Results", "Limitations"])
-        for tab, field in zip(tabs, ("Methodology", "Results", "Limitations")):
+        detail_fields = ("Methodology", "Results", "Limitations", "Research Gap")
+        tabs = st.tabs(list(detail_fields))
+        for tab, field in zip(tabs, detail_fields):
             with tab:
                 value = paper.get(field)
                 if value is None or pd.isna(value):
@@ -1319,6 +1321,7 @@ def _render_matrix(df):
         "Methodology": "large",
         "Results": "large",
         "Limitations": "large",
+        "Research Gap": "large",
         "Authors": "medium",
         "Journal": "medium",
         "Year": "small",

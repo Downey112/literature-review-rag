@@ -4,9 +4,10 @@ build_matrix.py
 Step 1 of the literature review RAG pipeline.
 
 1. Loads every PDF/TXT file in ./data.
-2. Extracts seven fields from each paper with an OpenAI-compatible LLM
+2. Extracts eight fields from each paper with an OpenAI-compatible LLM
    (default: ILMU ilmu-glm-5.3):
-   Title, Authors, Year, Journal, Methodology, Results, Limitations.
+   Title, Authors, Year, Journal, Methodology, Results, Limitations,
+   Research Gap.
    If no LLM_API_KEY is set, falls back to simple heuristics.
 3. Writes the literature matrix to output/literature_matrix.csv.
 4. Splits the full texts and builds a FAISS vector store in ./vectorstore
@@ -49,6 +50,7 @@ FIELDS = [
     "Methodology",
     "Results",
     "Limitations",
+    "Research Gap",
 ]
 
 EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
@@ -56,12 +58,17 @@ CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 200
 
 EXTRACTION_PROMPT = """You are a research assistant. From the following scientific paper text, extract
-exactly these seven fields:
-Title, Authors, Year, Journal, Methodology, Results, Limitations.
+exactly these eight fields:
+Title, Authors, Year, Journal, Methodology, Results, Limitations, Research Gap.
 
-Return ONLY a valid JSON object with those seven keys. Use "unknown" for any
-field you cannot determine. Keep Methodology, Results and Limitations concise
-(2-4 sentences each).
+Research Gap is what this paper leaves open: the unanswered question, missing
+data, untested setting or future work the authors point to, or that follows
+directly from its limitations. Base it on the paper itself, not general
+knowledge.
+
+Return ONLY a valid JSON object with those eight keys. Use "unknown" for any
+field you cannot determine. Keep Methodology, Results, Limitations and
+Research Gap concise (2-4 sentences each).
 Write maths with plain Unicode symbols, not LaTeX, so it reads in a table
 and a CSV file: β₁ = 0.9, O(1/√T), x², ≤, ≥, ≈, ∑, ∞, θ, ∇f(x).
 
@@ -124,7 +131,7 @@ def load_documents(data_dir: Path):
 
 
 def extract_fields_llm(llm, paper_text: str) -> dict:
-    """Ask the LLM to extract the seven fields; return a dict."""
+    """Ask the LLM to extract the eight fields; return a dict."""
     max_chars = 12000  # truncate very long papers to stay in context
     prompt = EXTRACTION_PROMPT.format(paper_text=paper_text[:max_chars])
     try:
@@ -165,6 +172,7 @@ def extract_fields_heuristic(paper_text: str) -> dict:
         "Methodology": "unknown (no LLM key set - heuristic mode)",
         "Results": "unknown (no LLM key set - heuristic mode)",
         "Limitations": "unknown (no LLM key set - heuristic mode)",
+        "Research Gap": "unknown (no LLM key set - heuristic mode)",
     }
 
 
