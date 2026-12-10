@@ -139,6 +139,15 @@ streamlit run streamlit_app.py
 On Streamlit Community Cloud, put the same variables in the app's
 **Settings → Secrets** instead of `.env`.
 
+## Keeping the app awake
+
+Streamlit Community Cloud sleeps an app after 12 hours with no visitors. The
+`Keep Streamlit app awake` workflow (`.github/workflows/keep-awake.yml`) opens the
+live app in headless Chromium every 4 hours with `scripts/keep_awake.py`, clicks
+"Yes, get this app back up!" if it was asleep, and fails (GitHub emails you) if the
+app doesn't load. It also re-enables itself each run so GitHub's 60-day inactivity
+rule doesn't switch the schedule off. Run it by hand from the Actions tab.
+
 ## Project layout
 
 ```
