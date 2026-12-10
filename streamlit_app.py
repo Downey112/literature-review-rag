@@ -13,7 +13,7 @@ The website: a Streamlit app for a literature review matrix + RAG chatbot.
   pastes a read-only API key; the key is kept for the browser session only.
 - Compares selected papers and drafts a literature-review outline.
 - Lets users fix matrix cells, remove papers, and download CSV, Excel,
-  BibTeX and the chat as Markdown.
+  BibTeX, and the chat, comparison and outline as Word (.docx).
 
 Configuration (any of these, checked in order):
   1. Streamlit secrets (Settings > Secrets on Streamlit Community Cloud):
@@ -71,6 +71,7 @@ from build_matrix import (  # noqa: E402
     extract_fields_llm,
     looks_empty,
     normalise_title,
+    paper_text_with_pages,
 )
 from langchain_core.documents import Document
 from langchain_core.prompts import ChatPromptTemplate
@@ -387,6 +388,9 @@ def _combined_matrix(base_df):
             for field, value in edits.get(str(source), {}).items():
                 if field in FIELDS:
                     combined.at[index, field] = value
+    # Paper numbers (1, 2, 3...) to cite in the text, e.g. [1].
+    combined["No."] = range(1, len(combined) + 1)
+    combined = combined[["No."] + [c for c in combined.columns if c != "No."]]
     return combined
 
 
@@ -455,8 +459,8 @@ def _process_uploads(items, cfg):
                     )
                     continue
 
-                page_count = max(len(reader.pages), 1)
-                if len(full_text) / page_count < LOW_TEXT_CHARS_PER_PAGE:
+                page_count = len(reader.pages)
+                if len(full_text) / max(page_count, 1) < LOW_TEXT_CHARS_PER_PAGE:
                     st.warning(
                         f"{name}: only a little text could be read from it, "
                         "so some matrix fields may say unknown. Parts of it "
@@ -466,7 +470,14 @@ def _process_uploads(items, cfg):
 
                 status.update(label=f"Extracting fields from {name}...")
                 if cfg["api_key"]:
-                    fields = extract_fields_llm(make_llm(cfg), full_text)
+                    # Page markers let the LLM cite pages; the plain text above
+                    # stays for the checks and the heuristic title guess.
+                    extraction_text = paper_text_with_pages(
+                        [(d.metadata["page"] + 1, d.page_content) for d in page_docs]
+                    )
+                    fields = extract_fields_llm(
+                        make_llm(cfg), extraction_text, page_count=page_count
+                    )
                 else:
                     fields = extract_fields_heuristic(full_text)
 
@@ -2056,20 +2067,121 @@ def _comparison_to_excel(markdown: str):
     return buffer.getvalue()
 
 
+def _markdown_to_docx(markdown: str, title: str | None = None) -> bytes:
+    """Markdown notes (headings, lists, tables, bold/italic) as a Word file."""
+    import io
+    import re
+
+    from docx import Document as DocxDocument
+
+    document = DocxDocument()
+    if title:
+        document.core_properties.title = title
+
+    # Underscore emphasis only at word edges, so file names like
+    # my_paper_v2.pdf stay intact.
+    inline_token = re.compile(
+        r"\\\$|\*\*(.+?)\*\*|(?<!\w)__(.+?)__(?!\w)|`([^`]+)`|"
+        r"\*([^*\s][^*]*)\*|(?<!\w)_([^_]+)_(?!\w)|\$([^$]+)\$"
+    )
+
+    def add_inline(paragraph, text):
+        text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
+        position = 0
+        for match in inline_token.finditer(text):
+            if match.start() > position:
+                paragraph.add_run(text[position : match.start()])
+            if match.group(0) == "\\$":
+                paragraph.add_run("$")
+            elif match.group(1) is not None or match.group(2) is not None:
+                paragraph.add_run(match.group(1) or match.group(2)).bold = True
+            elif match.group(3) is not None:
+                paragraph.add_run(match.group(3))
+            elif match.group(4) is not None or match.group(5) is not None:
+                paragraph.add_run(match.group(4) or match.group(5)).italic = True
+            else:
+                paragraph.add_run(match.group(6))
+            position = match.end()
+        if position < len(text):
+            paragraph.add_run(text[position:])
+
+    def split_row(line):
+        content = line.strip().strip("|").replace("\\|", "\0")
+        return [cell.replace("\0", "|").strip() for cell in content.split("|")]
+
+    def is_table_separator(line):
+        cells = split_row(line)
+        return bool(cells) and all(re.fullmatch(r":?-{3,}:?", c) for c in cells)
+
+    lines = markdown.splitlines()
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        stripped = line.strip()
+        if not stripped:
+            index += 1
+            continue
+
+        if (
+            stripped.startswith("|")
+            and index + 1 < len(lines)
+            and lines[index + 1].strip().startswith("|")
+            and is_table_separator(lines[index + 1])
+        ):
+            table_lines = [line]
+            index += 2
+            while index < len(lines) and lines[index].strip().startswith("|"):
+                table_lines.append(lines[index])
+                index += 1
+            rows = [split_row(row) for row in table_lines]
+            width = max(len(row) for row in rows)
+            rows = [row + [""] * (width - len(row)) for row in rows]
+            table = document.add_table(rows=len(rows), cols=width)
+            table.style = "Table Grid"
+            for row_index, values in enumerate(rows):
+                for column_index, value in enumerate(values):
+                    paragraph = table.cell(row_index, column_index).paragraphs[0]
+                    add_inline(paragraph, value)
+                    if row_index == 0:
+                        for run in paragraph.runs:
+                            run.bold = True
+            continue
+
+        heading = re.match(r"^(#{1,6})\s+(.+?)\s*#*\s*$", stripped)
+        bullet = re.match(r"^[-*]\s+(.+)$", stripped)
+        numbered = re.match(r"^\d+\.\s+(.+)$", stripped)
+        if heading:
+            paragraph = document.add_heading(level=min(len(heading.group(1)), 4))
+            add_inline(paragraph, heading.group(2))
+        elif bullet:
+            add_inline(document.add_paragraph(style="List Bullet"), bullet.group(1))
+        elif numbered:
+            add_inline(document.add_paragraph(style="List Number"), numbered.group(1))
+        else:
+            add_inline(document.add_paragraph(), stripped)
+        index += 1
+
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
 def _show_result(result, current_sources, file_name, label, excel_label=None):
     if set(result["papers"]) != set(current_sources):
         st.caption("Built from an earlier selection.")
     st.markdown(result["markdown"])
     _render_evidence(result.get("evidence", []))
     excel = _comparison_to_excel(result["markdown"]) if excel_label else None
-    md_col, xl_col = st.columns(2) if excel else (st.container(), None)
-    with md_col:
+    docx_col, xl_col = st.columns(2) if excel else (st.container(), None)
+    with docx_col:
         st.download_button(
             label,
-            data=result["markdown"].encode("utf-8"),
+            data=_markdown_to_docx(
+                result["markdown"], title=file_name.rsplit(".", 1)[0]
+            ),
             file_name=file_name,
-            mime="text/markdown",
-            icon=":material/download:",
+            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            icon=":material/description:",
             on_click="ignore",
         )
     if excel:
@@ -2169,8 +2281,8 @@ def _render_compare(cfg, df):
         _show_result(
             st.session_state.compare_result,
             selected,
-            "paper_comparison.md",
-            "Download comparison",
+            "paper_comparison.docx",
+            "Download comparison as Word",
             excel_label="Download comparison as Excel",
         )
     if st.session_state.outline_result:
@@ -2179,8 +2291,8 @@ def _render_compare(cfg, df):
         _show_result(
             st.session_state.outline_result,
             selected,
-            "review_outline.md",
-            "Download outline",
+            "review_outline.docx",
+            "Download outline as Word",
         )
 
 
@@ -2356,10 +2468,13 @@ def _render_chat(cfg, df):
     if st.session_state.messages:
         st.download_button(
             "Download chat",
-            data=_chat_to_markdown(st.session_state.messages, _paper_list(df)),
-            file_name="paper_chat.md",
-            mime="text/markdown",
-            icon=":material/download:",
+            data=_markdown_to_docx(
+                _chat_to_markdown(st.session_state.messages, _paper_list(df)),
+                title="Paper Q&A notes",
+            ),
+            file_name="paper_chat.docx",
+            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            icon=":material/description:",
             on_click="ignore",
         )
 
@@ -2444,16 +2559,16 @@ def _paper_list(df) -> str:
     if df.empty:
         return "- (none)"
     lines = []
-    for _, paper in df.iterrows():
+    for number, (_, paper) in enumerate(df.iterrows(), start=1):
         title = str(paper.get("Title", "unknown"))
         year = str(paper.get("Year", ""))
         source = str(paper.get("Source_file", ""))
-        lines.append(f"- {title} ({year}) [{source}]")
+        lines.append(f"{number}. {title} ({year}) [{source}]")
     return "\n".join(lines)
 
 
 def _chat_to_markdown(messages, paper_list) -> str:
-    """This session's questions and answers as a Markdown note."""
+    """This session's questions and answers as Markdown (saved as .docx)."""
     lines = [
         "# Paper Q&A notes",
         "",
@@ -2487,10 +2602,10 @@ def _paper_summaries(df) -> str:
     if df.empty:
         return "(none)"
     blocks = []
-    for _, paper in df.iterrows():
+    for number, (_, paper) in enumerate(df.iterrows(), start=1):
         lines = [
-            f"[{paper.get('Source_file', '')}] {paper.get('Title', 'unknown')} "
-            f"({paper.get('Year', '')})"
+            f"{number}. [{paper.get('Source_file', '')}] "
+            f"{paper.get('Title', 'unknown')} ({paper.get('Year', '')})"
         ]
         for field in SUMMARY_FIELDS:
             value = paper.get(field)
@@ -2501,6 +2616,7 @@ def _paper_summaries(df) -> str:
 
 
 EXCEL_WIDTHS = {
+    "No.": 6,
     "Title": 40,
     "Authors": 28,
     "Year": 8,
@@ -2671,10 +2787,13 @@ def _render_matrix(df):
 
     st.subheader("Read a paper's details")
     if "Title" in df.columns:
-        selected_title = st.selectbox(
-            "Select a paper", df["Title"].astype(str).tolist()
+        # Pick by row position, so two papers with one title both show.
+        position = st.selectbox(
+            "Select a paper",
+            range(len(df)),
+            format_func=lambda i: f"{i + 1}. {df.iloc[i].get('Title', 'unknown')}",
         )
-        paper = df.loc[df["Title"].astype(str) == selected_title].iloc[0]
+        paper = df.iloc[position]
         detail_fields = ("Methodology", "Results", "Limitations", "Research Gap")
         tabs = st.tabs(list(detail_fields))
         for tab, field in zip(tabs, detail_fields):
@@ -2687,6 +2806,7 @@ def _render_matrix(df):
 
     st.subheader("Literature review matrix")
     widths = {
+        "No.": "small",
         "Title": "large",
         "Methodology": "large",
         "Results": "large",
@@ -2727,13 +2847,18 @@ def _render_matrix(df):
             for col, w in widths.items()
             if col in df.columns
         },
-        disabled=["Source_file"],
+        disabled=["No.", "Source_file"],
         num_rows="fixed",
         hide_index=True,
         width="stretch",
         key=editor_key,
         on_change=_save_matrix_edits,
         args=(editor_key,),
+    )
+    st.caption(
+        "Cite a paper by its No., e.g. [1]. Page numbers such as (p. 5) are "
+        "PDF page positions and may differ from the numbers printed in the "
+        "journal, so check them against the PDF."
     )
 
     csv_col, excel_col, bib_col = st.columns(3)

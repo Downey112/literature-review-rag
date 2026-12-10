@@ -34,12 +34,12 @@ Built with Streamlit, LangChain, FAISS, sentence-transformers
 - **Page-level evidence** — each answer has an "Evidence" panel with the file,
   page number and a short excerpt of every passage it used.
 - **Download the chat** — save the session's questions, answers and sources
-  as a Markdown note.
+  as a Word (.docx) document.
 - **Compare & outline** — pick papers and aspects (methodology, results,
   limitations, research gap) to get a side-by-side table with citations,
   similarities and differences, backed by retrieved passages; or draft a
   theme-by-theme literature-review outline. One LLM call each, only when
-  you press the button; both download as Markdown.
+  you press the button; both download as Word (.docx).
 - **Password-protected PDF uploads** — set `UPLOAD_PASSWORD` to enable
   uploads (up to 10 PDFs per browser session; nothing is saved). Without it,
   uploads are turned off.
