@@ -1,10 +1,10 @@
 streamlit>=1.68
 langchain>=0.2
-langchain-community>=0.2
+langchain-community>=0.3.27  # older versions have known advisories
 langchain-openai>=0.1
 faiss-cpu>=1.8
 sentence-transformers>=3.0
-pypdf>=4.0
+pypdf>=6.21.4  # older versions have known malformed-PDF memory/loop bugs
 cryptography>=3.1  # pypdf needs it to open AES-encrypted PDFs
 pandas>=2.0
 python-dotenv>=1.0
