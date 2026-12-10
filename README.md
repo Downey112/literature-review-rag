@@ -17,20 +17,38 @@ Built with Streamlit, LangChain, FAISS, sentence-transformers
   the reference list dropped, so limitations and future work are not missed.
   Files with no paper content (not a paper, or scanned) and duplicates of a
   paper already added are skipped with a message.
-- **Literature matrix** — displayed as a table in the app + downloadable CSV
-  and Excel (.xlsx).
+- **Literature matrix** — an editable table: click a cell to fix a wrong or
+  missing value, and the fix is used in the chat, comparisons and downloads
+  for the session ("Undo my edits" restores the extracted values). Cells
+  that say `unknown` or come from a failed extraction are flagged for
+  checking. Download it as CSV, Excel (.xlsx) or **BibTeX (.bib)** for
+  Zotero, Mendeley or LaTeX (missing details are left out, never guessed).
+- **Remove a paper** — take a wrong upload out of the matrix and the chat
+  index without starting over.
 - **RAG chatbot** — answers only questions about the uploaded papers, from
   the matrix summaries of every paper plus retrieved passages (spread across
   papers so one long paper can't crowd out the rest), with the source files
   cited; off-topic questions
   get a short refusal. Maths is rendered as LaTeX. Falls back to
   retrieval-only mode (relevant passages, verbatim) if no API key is set.
+- **Page-level evidence** — each answer has an "Evidence" panel with the file,
+  page number and a short excerpt of every passage it used.
+- **Download the chat** — save the session's questions, answers and sources
+  as a Markdown note.
+- **Compare & outline** — pick papers and aspects (methodology, results,
+  limitations, research gap) to get a side-by-side table with citations,
+  similarities and differences, backed by retrieved passages; or draft a
+  theme-by-theme literature-review outline. One LLM call each, only when
+  you press the button; both download as Markdown.
 - **Password-protected PDF uploads** — set `UPLOAD_PASSWORD` to enable
   uploads (up to 10 PDFs per browser session; nothing is saved). Without it,
   uploads are turned off.
 - **Connect Mendeley** — after unlocking uploads, sign in with Mendeley,
   pick a folder and import papers that have a PDF attached (they share the
   10-PDF session limit). Title, authors, year and journal come from Mendeley.
+- **Connect Zotero** — after unlocking uploads, paste your own read-only
+  Zotero API key, pick a collection and import items whose PDF is stored in
+  Zotero (shares the same limit). No server setup is needed.
 - **Study-room background** — a softened photo under a theme-coloured veil.
 - **New chat** — start a fresh conversation without losing uploaded papers.
 - **Light and dark themes** — follows the system setting.
@@ -73,6 +91,19 @@ MENDELEY_REDIRECT_URI=https://luqman-literature-review-rag.streamlit.app/
 The Mendeley section only appears when all three are set and uploads are
 unlocked. The sign-in lasts for the browser session only, and imported PDFs
 are not saved.
+
+### Connect Zotero (optional, no setup)
+
+Each user brings their own key:
+
+1. Create a key at https://www.zotero.org/settings/keys/new with
+   **Allow library access** ticked (read-only is enough).
+2. After unlocking uploads, paste it under **Connect Zotero**.
+
+The key is kept in the browser session only and is sent only to
+`api.zotero.org`: PDF downloads follow Zotero's redirect to its file storage
+without the key. Only PDFs stored in Zotero's own storage can be imported;
+linked files and WebDAV storage are not reachable through the Zotero API.
 
 ## Usage
 

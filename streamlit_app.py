@@ -9,6 +9,11 @@ The website: a Streamlit app for a literature review matrix + RAG chatbot.
 - Accepts password-protected, session-only PDF uploads for matrix extraction
   and retrieval. The app starts empty.
 - Accepts PDFs from Mendeley collections after owner OAuth authorization.
+- Accepts PDFs from a Zotero library with the user's own read-only API key,
+  kept for the browser session only.
+- Compares selected papers and drafts a literature-review outline.
+- Lets users fix matrix cells, remove papers, and download CSV, Excel,
+  BibTeX and the chat as Markdown.
 
 Configuration (any of these, checked in order):
   1. Streamlit secrets (Settings > Secrets on Streamlit Community Cloud):
@@ -29,11 +34,12 @@ import hmac
 import io
 import json
 import os
+from datetime import date
 from pathlib import Path, PureWindowsPath
 import re
 import secrets
 import time
-from urllib.parse import urlencode, urlparse
+from urllib.parse import urlencode, urljoin, urlparse
 
 import ftfy
 import pandas as pd
@@ -78,7 +84,8 @@ EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 DEFAULT_BASE_URL = "https://api.ilmu.ai/v1"
 DEFAULT_MODEL = "ilmu-glm-5.3"
 MAX_SESSION_PDFS = 10
-MAX_MENDELEY_PDF_BYTES = 20 * 1024 * 1024
+MAX_LIBRARY_PDF_BYTES = 20 * 1024 * 1024
+MAX_MENDELEY_PDF_BYTES = MAX_LIBRARY_PDF_BYTES
 MAX_PASSWORD_ATTEMPTS = 5
 UPLOAD_PASSWORD_INPUT_KEY = "_upload_password_input"
 
@@ -286,6 +293,43 @@ def _source_names(docs):
     )
 
 
+def _evidence_for_docs(docs):
+    """Unique (file, page) passages behind an answer, with short excerpts."""
+    evidence = []
+    seen = set()
+    for doc in docs:
+        source = _source_of(doc)
+        raw_page = doc.metadata.get("page")
+        try:
+            page = int(raw_page) + 1 if raw_page is not None else None
+        except (TypeError, ValueError):
+            page = None
+        key = (source, page)
+        if key in seen:
+            continue
+        seen.add(key)
+        excerpt = " ".join(clean_text(doc.page_content).split())[:220]
+        evidence.append({"source": source, "page": page, "excerpt": excerpt})
+    return evidence
+
+
+def _save_matrix_edits(editor_key):
+    """data_editor callback: keep cell edits by source file, then reset it."""
+    edited_rows = st.session_state.get(editor_key, {}).get("edited_rows", {})
+    sources = st.session_state.get("matrix_editor_sources", [])
+    matrix_edits = st.session_state.matrix_edits
+    for row_position, changes in edited_rows.items():
+        try:
+            source = sources[int(row_position)]
+        except (TypeError, ValueError, IndexError):
+            continue
+        source_edits = matrix_edits.setdefault(source, {})
+        for field, value in changes.items():
+            if field in FIELDS:
+                source_edits[field] = "" if value is None else str(value)
+    st.session_state.matrix_editor_epoch += 1
+
+
 def _render_sources(sources):
     if sources:
         st.markdown(
@@ -301,6 +345,7 @@ def _render_message(message):
         else:
             st.markdown(message["content"])
         _render_sources(message.get("sources", []))
+        _render_evidence(message.get("evidence", []))
 
 
 def _format_year(value):
@@ -325,6 +370,12 @@ def _combined_matrix(base_df):
         combined = base_df.copy()
     if "Year" in combined.columns:
         combined["Year"] = combined["Year"].map(_format_year)
+    edits = st.session_state.matrix_edits
+    if edits and "Source_file" in combined.columns:
+        for index, source in combined["Source_file"].items():
+            for field, value in edits.get(str(source), {}).items():
+                if field in FIELDS:
+                    combined.at[index, field] = value
     return combined
 
 
@@ -336,11 +387,15 @@ def _process_uploads(items, cfg):
     """
     processed_ids = st.session_state.processed_ids
     uploaded_ids = st.session_state.uploaded_ids
+    removed_ids = st.session_state.removed_ids
 
     accepted = []
     overflow = False
     for item in items:
         file_id = item["file_id"]
+        if file_id in removed_ids:
+            # Removed this session; a file still in the uploader stays out.
+            continue
         if file_id not in uploaded_ids:
             if len(uploaded_ids) >= MAX_SESSION_PDFS:
                 overflow = True
@@ -456,6 +511,7 @@ def _process_uploads(items, cfg):
                 _add_to_session_index(chunks)
                 st.session_state.uploaded_chunks.extend(chunks)
                 st.session_state.extra_rows.append(row)
+                st.session_state.file_ids_by_source[name] = file_id
                 status.update(label=f"Added {name}", state="complete")
             st.toast(f"Added {name}", icon=":material/check_circle:")
         except Exception as exc:  # noqa: BLE001
@@ -926,9 +982,404 @@ def _mendeley_download_pdf(document_id: str, title: str):
     return filename, b"".join(chunks)
 
 
+def _allow_reimport(items):
+    """An explicit library import may bring back a paper removed earlier."""
+    for item in items:
+        st.session_state.removed_ids.discard(item["file_id"])
+        st.session_state.processed_ids.discard(item["file_id"])
+
+
 def _mendeley_disconnect():
     _clear_mendeley_session()
     st.rerun()
+
+
+# ---------------------------------------------------------------------------
+# Zotero Web API (user's own read-only key, kept in this session only)
+# ---------------------------------------------------------------------------
+ZOTERO_API_BASE = "https://api.zotero.org"
+ZOTERO_NEW_KEY_URL = "https://www.zotero.org/settings/keys/new"
+ZOTERO_KEY_INPUT_KEY = "_zotero_api_key_input"
+ZOTERO_SESSION_KEYS = ("zotero_api_key", "zotero_user_id", "zotero_username")
+
+
+def _clear_zotero_session():
+    for key in ZOTERO_SESSION_KEYS:
+        st.session_state.pop(key, None)
+    st.session_state.zotero_collections_cache = None
+    st.session_state.zotero_items_cache = {}
+
+
+def _zotero_headers(api_key):
+    return {"Zotero-API-Key": str(api_key), "Zotero-API-Version": "3"}
+
+
+def _zotero_request(url: str, params=None, api_key=None, **kwargs):
+    """GET from api.zotero.org; shows a plain error and returns None on failure."""
+    key = api_key or st.session_state.get("zotero_api_key")
+    if not key:
+        return None
+    try:
+        response = requests.get(
+            url, headers=_zotero_headers(key), params=params, timeout=30, **kwargs
+        )
+    except requests.RequestException:
+        st.error("Could not reach Zotero. Check your connection and try again.")
+        return None
+    if response.status_code == 403:
+        _clear_zotero_session()
+        st.error("Zotero key no longer works, connect again.")
+        return None
+    if response.status_code == 429:
+        st.error("Zotero is busy. Wait a minute and try again.")
+        return None
+    return response
+
+
+def _handle_zotero_connect():
+    """Form callback: check the key, keep only what the app needs."""
+    key = str(st.session_state.pop(ZOTERO_KEY_INPUT_KEY, "") or "").strip()
+    st.session_state.zotero_connect_error = None
+    if not key:
+        st.session_state.zotero_connect_error = "Enter a Zotero API key."
+        return
+    try:
+        response = requests.get(
+            f"{ZOTERO_API_BASE}/keys/current",
+            headers=_zotero_headers(key),
+            timeout=30,
+        )
+    except requests.RequestException:
+        st.session_state.zotero_connect_error = (
+            "Could not reach Zotero. Check your connection and try again."
+        )
+        return
+    if response.status_code in (403, 404):
+        st.session_state.zotero_connect_error = "Zotero did not accept that key."
+        return
+    try:
+        response.raise_for_status()
+        info = response.json()
+        user_access = (info.get("access") or {}).get("user") or {}
+        user_id = info["userID"]
+    except (requests.RequestException, ValueError, KeyError, AttributeError):
+        st.session_state.zotero_connect_error = (
+            "Zotero returned an unexpected reply. Try again."
+        )
+        return
+    # The API only links stored PDFs when the key may read library files.
+    if user_access.get("library") is not True or user_access.get("files") is not True:
+        st.session_state.zotero_connect_error = (
+            "This key can't read your library files. Create a key with "
+            "\"Allow library access\" ticked."
+        )
+        return
+    st.session_state.zotero_api_key = key
+    st.session_state.zotero_user_id = str(user_id)
+    st.session_state.zotero_username = str(info.get("username") or "your account")
+    st.session_state.zotero_collections_cache = None
+    st.session_state.zotero_items_cache = {}
+
+
+def _zotero_get_paginated(url: str, params=None):
+    items = []
+    next_url = url
+    first_params = params
+    while next_url:
+        response = _zotero_request(next_url, params=first_params)
+        if response is None:
+            return None
+        first_params = None
+        if not response.ok:
+            st.error("Zotero could not complete the request. Try again.")
+            return None
+        try:
+            page_items = response.json()
+        except ValueError:
+            st.error("Zotero returned an unreadable reply. Try again.")
+            return None
+        if not isinstance(page_items, list):
+            st.error("Zotero returned an unexpected reply. Try again.")
+            return None
+        items.extend(page_items)
+        next_url = response.links.get("next", {}).get("url")
+    return items
+
+
+def _zotero_fetch_collections():
+    if st.session_state.zotero_collections_cache is not None:
+        return st.session_state.zotero_collections_cache
+    user_id = st.session_state.get("zotero_user_id")
+    if not user_id:
+        return None
+    collections = _zotero_get_paginated(
+        f"{ZOTERO_API_BASE}/users/{user_id}/collections", params={"limit": 100}
+    )
+    if collections is not None:
+        st.session_state.zotero_collections_cache = collections
+    return collections
+
+
+def _zotero_fetch_items(collection_key):
+    cache = st.session_state.zotero_items_cache
+    cache_key = collection_key or "__all__"
+    if cache_key in cache:
+        return cache[cache_key]
+    user_id = st.session_state.get("zotero_user_id")
+    if not user_id:
+        return None
+    base = f"{ZOTERO_API_BASE}/users/{user_id}"
+    if collection_key:
+        base += f"/collections/{collection_key}"
+    items = _zotero_get_paginated(
+        f"{base}/items/top", params={"limit": 100, "format": "json"}
+    )
+    if items is not None:
+        cache[cache_key] = items
+    return items
+
+
+def _zotero_pdf_link(item):
+    """The stored PDF link of a top-level item, or None."""
+    if not isinstance(item, dict):
+        return None
+    attachment = (item.get("links") or {}).get("attachment") or {}
+    if attachment.get("attachmentType") == "application/pdf" and attachment.get("href"):
+        return attachment
+    return None
+
+
+def _zotero_year(item) -> str:
+    data = item.get("data") or {}
+    meta = item.get("meta") or {}
+    for value in (meta.get("parsedDate"), data.get("date")):
+        match = re.search(r"\b(1[5-9]|20)\d{2}\b", str(value or ""))
+        if match:
+            return match.group(0)
+    return ""
+
+
+def _zotero_publication(data) -> str:
+    for field in ("publicationTitle", "proceedingsTitle", "bookTitle", "websiteTitle"):
+        value = str(data.get(field) or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _format_zotero_authors(creators):
+    creators = [c for c in creators or [] if isinstance(c, dict)]
+    authors = [c for c in creators if c.get("creatorType") == "author"] or creators
+    formatted = []
+    for author in authors:
+        last_name = str(author.get("lastName") or "").strip()
+        first_name = str(author.get("firstName") or "").strip()
+        name = str(author.get("name") or "").strip()
+        if last_name and first_name:
+            formatted.append(f"{last_name}, {first_name[0]}.")
+        elif last_name or name:
+            formatted.append(last_name or name)
+    return "; ".join(formatted)
+
+
+def _zotero_item_label(item) -> str:
+    data = item.get("data") or {}
+    parts = [
+        str(data.get("title") or "Untitled").strip(),
+        _zotero_year(item),
+        _zotero_publication(data),
+    ]
+    return " · ".join(p for p in parts if p)
+
+
+def _zotero_download_pdf(item, title: str):
+    """Download an item's stored PDF. The API key never leaves api.zotero.org."""
+    link = _zotero_pdf_link(item)
+    user_id = st.session_state.get("zotero_user_id")
+    if not link or not user_id:
+        return None, None
+    attachment_key = urlparse(str(link["href"])).path.rstrip("/").split("/")[-1]
+    url = f"{ZOTERO_API_BASE}/users/{user_id}/items/{attachment_key}/file"
+    response = _zotero_request(url, allow_redirects=False, stream=True)
+    if response is None:
+        return None, None
+    try:
+        if response.status_code in (301, 302, 303, 307, 308):
+            location = response.headers.get("Location")
+            response.close()
+            if not location:
+                st.error(f"{title}: Zotero did not give a download link.")
+                return None, None
+            # A new request without the Zotero headers: requests does not
+            # strip custom headers on redirect, and the key must stay private.
+            response = requests.get(
+                urljoin(url, location), timeout=30, stream=True
+            )
+        if response.status_code == 404:
+            st.warning(f"{title}: Zotero has no stored file for this PDF.")
+            return None, None
+        if not response.ok:
+            st.error(f"{title}: Zotero could not download the PDF. Try again.")
+            return None, None
+
+        content_length = response.headers.get("Content-Length")
+        if content_length and content_length.isdigit():
+            if int(content_length) > MAX_LIBRARY_PDF_BYTES:
+                st.error(f"{title}: PDF exceeds the 20 MB limit and was not imported.")
+                return None, None
+        chunks = []
+        size = 0
+        for chunk in response.iter_content(chunk_size=1024 * 1024):
+            size += len(chunk)
+            if size > MAX_LIBRARY_PDF_BYTES:
+                st.error(f"{title}: PDF exceeds the 20 MB limit and was not imported.")
+                return None, None
+            chunks.append(chunk)
+    except requests.RequestException:
+        st.error("Could not reach Zotero. Check your connection and try again.")
+        return None, None
+    finally:
+        response.close()
+
+    data = b"".join(chunks)
+    if not data.startswith(b"%PDF"):
+        st.warning(f"{title}: the stored file is not a PDF, so it was skipped.")
+        return None, None
+    return _safe_pdf_filename("", title), data
+
+
+def _render_zotero_controls(cfg):
+    if not st.session_state.get("uploads_unlocked"):
+        return
+
+    st.subheader("Connect Zotero")
+    if not st.session_state.get("zotero_api_key"):
+        with st.form("zotero_connect"):
+            st.text_input(
+                "Zotero API key",
+                type="password",
+                key=ZOTERO_KEY_INPUT_KEY,
+                help=(
+                    "Create a read-only key with \"Allow library access\" "
+                    "ticked. It is kept for this browser session only."
+                ),
+            )
+            st.form_submit_button(
+                "Connect Zotero",
+                icon=":material/link:",
+                on_click=_handle_zotero_connect,
+            )
+        st.caption(f"[Create a read-only Zotero key]({ZOTERO_NEW_KEY_URL})")
+        if st.session_state.get("zotero_connect_error"):
+            st.error(st.session_state.zotero_connect_error)
+        return
+
+    st.caption(
+        f"Connected as {st.session_state.get('zotero_username', 'your account')}. "
+        "Your key is kept for this browser session only. PDFs you import are "
+        "not saved."
+    )
+    if cfg["api_key"]:
+        st.caption(
+            f"Their text is sent to the LLM ({cfg['model']}) to fill the "
+            "matrix and answer questions."
+        )
+    if st.button("Disconnect Zotero", icon=":material/link_off:"):
+        _clear_zotero_session()
+        st.rerun()
+
+    collections = _zotero_fetch_collections()
+    if collections is None:
+        return
+    names = {
+        str(c["key"]): str((c.get("data") or {}).get("name") or "Untitled collection")
+        for c in collections
+        if isinstance(c, dict) and c.get("key")
+    }
+    name_counts = {}
+    for name in names.values():
+        name_counts[name] = name_counts.get(name, 0) + 1
+
+    def collection_label(key):
+        if key is None:
+            return "All items"
+        name = names[key]
+        return f"{name} · {key}" if name_counts[name] > 1 else name
+
+    collection_key = st.selectbox(
+        "Zotero collection", [None, *names], format_func=collection_label
+    )
+    items = _zotero_fetch_items(collection_key)
+    if items is None:
+        return
+
+    already_imported = st.session_state.uploaded_ids
+    available = {
+        str(item["key"]): item
+        for item in items
+        if _zotero_pdf_link(item)
+        and item.get("key")
+        and f"zotero:{item['key']}" not in already_imported
+    }
+    if not any(_zotero_pdf_link(item) for item in items):
+        st.info(
+            "No items in this collection have a PDF stored in Zotero. Linked "
+            "files and WebDAV storage can't be read through the Zotero API."
+        )
+        return
+    if not available:
+        st.info("All papers with stored PDFs in this collection were already imported.")
+        return
+
+    slots_left = max(0, MAX_SESSION_PDFS - len(already_imported))
+    st.caption(f"{slots_left} PDF slot{'s' if slots_left != 1 else ''} left")
+    if slots_left == 0:
+        st.info("The session PDF limit has been reached.")
+        return
+
+    selected_keys = st.multiselect(
+        "Papers with stored PDFs",
+        list(available),
+        format_func=lambda key: _zotero_item_label(available[key]),
+        max_selections=slots_left,
+        key=f"zotero_pick_{st.session_state.zotero_picker_epoch}",
+    )
+    if st.button(
+        "Import selected papers",
+        icon=":material/download:",
+        disabled=not selected_keys,
+        key="zotero_import",
+    ):
+        imports = []
+        for item_key in selected_keys:
+            item = available[item_key]
+            data = item.get("data") or {}
+            title = str(data.get("title") or "Untitled").strip()
+            with st.status(f"Downloading {title} from Zotero...") as status:
+                filename, pdf_bytes = _zotero_download_pdf(item, title)
+                if not pdf_bytes:
+                    status.update(label=f"Skipped {title}: no PDF available", state="error")
+                    continue
+                status.update(label=f"Downloaded {filename}", state="complete")
+            imports.append(
+                {
+                    "name": filename,
+                    "data": pdf_bytes,
+                    "file_id": f"zotero:{item_key}",
+                    "metadata": {
+                        "Title": title,
+                        "Authors": _format_zotero_authors(data.get("creators")),
+                        "Year": _zotero_year(item),
+                        "Journal": _zotero_publication(data),
+                    },
+                }
+            )
+        if imports:
+            _allow_reimport(imports)
+            _process_uploads(imports, cfg)
+        # A fresh widget key clears old selections before max_selections changes.
+        st.session_state.zotero_picker_epoch += 1
+        st.rerun()
 
 
 def _init_state():
@@ -939,12 +1390,21 @@ def _init_state():
         "uploaded_ids": set(),
         "extra_rows": [],
         "uploaded_chunks": [],
+        "matrix_edits": {},
+        "matrix_editor_epoch": 0,
+        "file_ids_by_source": {},
+        "removed_ids": set(),
         "session_store": None,
         "session_store_dirty": False,
         "uploads_unlocked": False,
         "upload_password_attempts": 0,
         "mendeley_documents_cache": {},
         "mendeley_picker_epoch": 0,
+        "zotero_picker_epoch": 0,
+        "zotero_collections_cache": None,
+        "zotero_items_cache": {},
+        "compare_result": None,
+        "outline_result": None,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -1116,6 +1576,7 @@ def _render_mendeley_controls(cfg):
             )
 
         if items:
+            _allow_reimport(items)
             _process_uploads(items, cfg)
 
         # A fresh widget key clears old selections before max_selections changes.
@@ -1164,6 +1625,7 @@ def _render_upload_controls(cfg):
     with lock_col:
         if st.button("Lock uploads", icon=":material/lock:", width="stretch"):
             _clear_mendeley_session()
+            _clear_zotero_session()
             st.session_state.uploads_unlocked = False
             st.rerun()
 
@@ -1188,6 +1650,223 @@ def _render_upload_controls(cfg):
         _process_uploads(items, cfg)
 
     _render_mendeley_controls(cfg)
+    _render_zotero_controls(cfg)
+
+
+# ---------------------------------------------------------------------------
+# Compare papers and draft a review outline (one LLM call each, on demand)
+# ---------------------------------------------------------------------------
+COMPARE_ASPECTS = ["Methodology", "Results", "Limitations", "Research Gap"]
+MAX_COMPARE_PAPERS = 8
+MAX_COMPARE_PASSAGES = 16
+GROUNDING_RULES = (
+    "Use ONLY the material below. Never use outside knowledge. Write "
+    "'not recorded' where the material doesn't say. Write maths in LaTeX "
+    "($...$). Use #### headings only (never #, ## or ###)."
+)
+COMPARE_PROMPT = ChatPromptTemplate.from_messages(
+    [
+        (
+            "system",
+            "You compare research papers for a literature review. "
+            + GROUNDING_RULES
+            + "\n\nReturn Markdown: first one table with a row per aspect "
+            "({aspects}) and a column per paper (use short paper titles as "
+            "column headers). Keep cells short and cite [file] or "
+            "[file, p. N] in each cell. Then '#### Similarities' and "
+            "'#### Differences' as bullet lists, each bullet citing [file].\n\n"
+            "Matrix rows:\n{papers}\n\nSupporting passages:\n{passages}",
+        ),
+        ("human", "Compare these papers."),
+    ]
+)
+OUTLINE_PROMPT = ChatPromptTemplate.from_messages(
+    [
+        (
+            "system",
+            "You help a student plan a literature review. " + GROUNDING_RULES
+            + "\n\nReturn a draft OUTLINE in Markdown, not finished prose: 3-5 "
+            "themes as #### headings, each with 2-4 bullet points that cite "
+            "[file]. Group papers by what they share, not one paper per "
+            "theme. End with '#### Gaps to discuss', built from the "
+            "Limitations and Research Gap fields, each bullet citing [file].\n\n"
+            "Matrix rows:\n{papers}",
+        ),
+        ("human", "Draft the outline."),
+    ]
+)
+
+
+def _paper_blocks(df, sources, fields) -> str:
+    """Matrix rows for the chosen papers, unknown values as 'not recorded'."""
+    blocks = []
+    for source in sources:
+        rows = df.loc[df["Source_file"].astype(str) == source]
+        if rows.empty:
+            continue
+        paper = rows.iloc[0]
+        title = _known_value(paper, "Title") or "untitled"
+        year = _known_value(paper, "Year") or "year not recorded"
+        lines = [f"[{source}] {title} ({year})"]
+        for field in fields:
+            lines.append(f"{field}: {_known_value(paper, field) or 'not recorded'}")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+def _compare_passages(retriever, sources, aspects):
+    """Up to 2 passages per paper per aspect, only from the chosen papers."""
+    chosen = set(sources)
+    picked = []
+    seen = set()
+    for aspect in aspects:
+        per_paper = {}
+        for doc in retriever.invoke(f"{aspect} of the paper"):
+            source = _source_of(doc)
+            identity = (source, doc.page_content)
+            if source not in chosen or identity in seen or per_paper.get(source, 0) >= 2:
+                continue
+            seen.add(identity)
+            per_paper[source] = per_paper.get(source, 0) + 1
+            picked.append(doc)
+            if len(picked) >= MAX_COMPARE_PASSAGES:
+                return picked
+    return picked
+
+
+def _passage_label(doc) -> str:
+    page = doc.metadata.get("page")
+    try:
+        return f"[{_source_of(doc)}, p. {int(page) + 1}]"
+    except (TypeError, ValueError):
+        return f"[{_source_of(doc)}]"
+
+
+def _render_evidence(evidence):
+    if not evidence:
+        return
+    label = "passage" if len(evidence) == 1 else "passages"
+    with st.expander(f"Evidence: {len(evidence)} {label}"):
+        for passage in evidence:
+            heading = f"**{passage['source']}**"
+            if passage.get("page") is not None:
+                heading += f" · p. {passage['page']}"
+            excerpt = str(passage.get("excerpt", "")).replace("$", "\\$")
+            st.markdown(f"{heading}\n\n> {excerpt}")
+
+
+def _show_result(result, current_sources, file_name, label):
+    if set(result["papers"]) != set(current_sources):
+        st.caption("Built from an earlier selection.")
+    st.markdown(result["markdown"])
+    _render_evidence(result.get("evidence", []))
+    st.download_button(
+        label,
+        data=result["markdown"].encode("utf-8"),
+        file_name=file_name,
+        mime="text/markdown",
+        icon=":material/download:",
+        on_click="ignore",
+    )
+
+
+def _render_compare(cfg, df):
+    st.subheader("Compare papers and draft a review outline")
+    if df.empty or "Source_file" not in df.columns:
+        st.info("No papers yet. Add at least two PDFs to compare them here.")
+        return
+    if not cfg["api_key"]:
+        st.info("Comparing papers and drafting outlines need the LLM, which is not set up.")
+        return
+
+    sources = df["Source_file"].astype(str).tolist()
+    titles = {
+        source: (_known_value(paper, "Title") or source)
+        for source, (_, paper) in zip(sources, df.iterrows())
+    }
+    # Key follows the paper list, so a removed paper can't stay selected.
+    picker_key = "compare_papers_" + hashlib.sha1("|".join(sources).encode()).hexdigest()[:10]
+    selected = st.multiselect(
+        "Papers",
+        sources,
+        default=sources[:5],
+        format_func=lambda source: titles.get(source, source),
+        max_selections=MAX_COMPARE_PAPERS,
+        key=picker_key,
+    )
+    aspects = st.multiselect("Compare on", COMPARE_ASPECTS, default=COMPARE_ASPECTS)
+    if len(selected) < 2:
+        st.caption("Pick at least two papers.")
+
+    compare_col, outline_col = st.columns(2)
+    with compare_col:
+        compare_clicked = st.button(
+            "Compare papers",
+            icon=":material/compare_arrows:",
+            disabled=len(selected) < 2 or not aspects,
+            width="stretch",
+        )
+    with outline_col:
+        outline_clicked = st.button(
+            "Draft review outline",
+            icon=":material/format_list_bulleted:",
+            disabled=len(selected) < 2,
+            width="stretch",
+        )
+
+    if compare_clicked:
+        try:
+            with st.spinner("Comparing the papers..."):
+                retriever = _get_active_retriever()
+                docs = _compare_passages(retriever, selected, aspects) if retriever else []
+                passages = "\n\n---\n\n".join(
+                    f"{_passage_label(d)}\n{d.page_content}" for d in docs
+                )
+                response = (COMPARE_PROMPT | make_llm(cfg)).invoke(
+                    {
+                        "aspects": ", ".join(aspects),
+                        "papers": _paper_blocks(df, selected, aspects),
+                        "passages": passages or "(none found)",
+                    }
+                )
+            st.session_state.compare_result = {
+                "markdown": clean_text(response.content),
+                "evidence": _evidence_for_docs(docs),
+                "papers": list(selected),
+            }
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"Could not compare the papers. Try again. Details: {exc}")
+
+    if outline_clicked:
+        try:
+            with st.spinner("Drafting the outline..."):
+                response = (OUTLINE_PROMPT | make_llm(cfg)).invoke(
+                    {"papers": _paper_blocks(df, selected, FIELDS[1:])}
+                )
+            st.session_state.outline_result = {
+                "markdown": clean_text(response.content),
+                "papers": list(selected),
+            }
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"Could not draft the outline. Try again. Details: {exc}")
+
+    if st.session_state.compare_result:
+        st.markdown("#### Comparison")
+        _show_result(
+            st.session_state.compare_result,
+            selected,
+            "paper_comparison.md",
+            "Download comparison",
+        )
+    if st.session_state.outline_result:
+        st.markdown("#### Review outline")
+        st.caption("Draft only. Check every point against the papers before you use it.")
+        _show_result(
+            st.session_state.outline_result,
+            selected,
+            "review_outline.md",
+            "Download outline",
+        )
 
 
 # Theme ground colours from .streamlit/config.toml, as "r, g, b".
@@ -1299,10 +1978,13 @@ def main():
 
         st.subheader("How it works")
         st.markdown(
-            "1. Unlock uploads with the password, then add PDFs or connect Mendeley.\n"
-            "2. The app extracts the matrix fields and indexes each paper's text.\n"
-            "3. Ask a question; answers use retrieved passages and show their "
-            "sources."
+            "1. Unlock uploads with the password, then add PDFs or import "
+            "them from Mendeley or Zotero.\n"
+            "2. The app extracts the matrix fields and indexes each paper's "
+            "text. Fix any cell by hand.\n"
+            "3. Ask a question; answers show their sources and page numbers.\n"
+            "4. Compare papers or draft a review outline, then download the "
+            "matrix, BibTeX or your notes."
         )
         st.markdown(
             "Use your own papers: [follow the README setup]"
@@ -1315,13 +1997,21 @@ def main():
             "[CC BY 2.0](https://creativecommons.org/licenses/by/2.0/)"
         )
 
-    ask_tab, read_tab = st.tabs(
-        [":material/forum: Ask the papers", ":material/table_view: Read the papers"]
+    ask_tab, read_tab, compare_tab = st.tabs(
+        [
+            ":material/forum: Ask the papers",
+            ":material/table_view: Read the papers",
+            ":material/compare_arrows: Compare & outline",
+        ],
+        # A stable key keeps the open tab across reruns (cell edits, removals).
+        key="main_tabs",
     )
     # Fill the matrix tab first: the chat tab may need to build the search
     # index, which is slow with many papers, and the matrix should not wait.
     with read_tab:
         _render_matrix(df)
+    with compare_tab:
+        _render_compare(cfg, df)
     with ask_tab:
         _render_chat(cfg, df)
 
@@ -1335,6 +2025,16 @@ def _render_chat(cfg, df):
             st.session_state.messages = []
             st.session_state.suggestion_epoch += 1
             st.rerun()
+
+    if st.session_state.messages:
+        st.download_button(
+            "Download chat",
+            data=_chat_to_markdown(st.session_state.messages, _paper_list(df)),
+            file_name="paper_chat.md",
+            mime="text/markdown",
+            icon=":material/download:",
+            on_click="ignore",
+        )
 
     retriever = _get_active_retriever()
     if retriever is None:
@@ -1393,6 +2093,7 @@ def _render_chat(cfg, df):
                     "role": "assistant",
                     "content": answer,
                     "sources": _source_names(docs),
+                    "evidence": _evidence_for_docs(docs),
                 }
             except Exception as exc:  # noqa: BLE001
                 reply = {
@@ -1422,6 +2123,36 @@ def _paper_list(df) -> str:
         source = str(paper.get("Source_file", ""))
         lines.append(f"- {title} ({year}) [{source}]")
     return "\n".join(lines)
+
+
+def _chat_to_markdown(messages, paper_list) -> str:
+    """This session's questions and answers as a Markdown note."""
+    lines = [
+        "# Paper Q&A notes",
+        "",
+        f"Date: {date.today().isoformat()}",
+        "",
+        "## Papers",
+        paper_list or "- (none)",
+    ]
+    for message in messages:
+        content = str(message.get("content", ""))
+        if message.get("role") == "user":
+            lines.extend(["", f"## Q: {content}"])
+            continue
+        lines.extend(["", content])
+        evidence = message.get("evidence", [])
+        sources = message.get("sources", [])
+        if evidence or sources:
+            lines.extend(["", "Sources:"])
+        if evidence:
+            for passage in evidence:
+                page = passage.get("page")
+                suffix = f", p. {page}" if page is not None else ""
+                lines.append(f"- {passage.get('source', '')}{suffix}")
+        else:
+            lines.extend(f"- {source}" for source in sources)
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def _paper_summaries(df) -> str:
@@ -1477,6 +2208,135 @@ def _matrix_to_excel(df):
     return buffer.getvalue()
 
 
+BIBTEX_ESCAPES = {
+    "\\": r"\textbackslash{}",
+    "&": r"\&",
+    "%": r"\%",
+    "$": r"\$",
+    "#": r"\#",
+    "_": r"\_",
+    "{": r"\{",
+    "}": r"\}",
+    "~": r"\textasciitilde{}",
+    "^": r"\textasciicircum{}",
+}
+
+
+def _known_value(row, field) -> str:
+    """A matrix value, or '' when it is missing or marked unknown."""
+    value = row.get(field)
+    if value is None or pd.isna(value):
+        return ""
+    text = str(value).strip()
+    if not text or text.lower() == "nan" or text.lower().startswith("unknown"):
+        return ""
+    return text
+
+
+def _split_authors(authors: str):
+    """'Last, F.; Last, F.' or 'F. Last, F. Last and F. Last' -> names."""
+    if ";" in authors:
+        return [part.strip() for part in authors.split(";") if part.strip()]
+    names = []
+    for part in re.split(r"\s+and\s+|,\s*", authors):
+        part = part.strip()
+        # "Vaswani, A." splits into "Vaswani" + "A."; glue initials back on.
+        if names and re.fullmatch(r"(?:[A-Z]\.?[\s-]*)+", part):
+            names[-1] = f"{names[-1]}, {part}"
+        elif part:
+            names.append(part)
+    return names
+
+
+def _ascii_letters(text: str) -> str:
+    return re.sub(r"[^a-z]", "", text.encode("ascii", "ignore").decode().lower())
+
+
+def _bibtex_key(names, year, title, row_number) -> str:
+    first = names[0] if names else ""
+    surname = first.split(",", 1)[0] if "," in first else (first.split() or [""])[-1]
+    title_word = next(
+        (w for w in (_ascii_letters(t) for t in title.split()) if w), ""
+    )
+    year_digits = re.sub(r"\D", "", year)[:4]
+    key = f"{_ascii_letters(surname)}{year_digits}{title_word}"
+    return key if _ascii_letters(surname) and year_digits else f"paper{row_number}"
+
+
+def _matrix_to_bibtex(df) -> str:
+    """One BibTeX entry per paper from Title/Authors/Year/Journal only.
+
+    Missing or 'unknown' values are left out, never guessed.
+    """
+    entries = []
+    used_keys = {}
+    for row_number, (_, row) in enumerate(df.iterrows(), start=1):
+        title = _known_value(row, "Title")
+        names = _split_authors(_known_value(row, "Authors"))
+        year = _known_value(row, "Year")
+        journal = _known_value(row, "Journal")
+
+        key = _bibtex_key(names, year, title, row_number)
+        count = used_keys.get(key, 0)
+        used_keys[key] = count + 1
+        if count:
+            key += chr(ord("a") + (count - 1) % 26)
+
+        fields = [
+            ("title", title),
+            ("author", " and ".join(names)),
+            ("year", year),
+            ("journal", journal),
+        ]
+        body = [
+            f"  {name} = {{{''.join(BIBTEX_ESCAPES.get(c, c) for c in value)}}}"
+            for name, value in fields
+            if value
+        ]
+        if not body:
+            source = _known_value(row, "Source_file") or f"paper {row_number}"
+            note = "".join(BIBTEX_ESCAPES.get(c, c) for c in f"Details missing, check {source}")
+            body = [f"  note = {{{note}}}"]
+        entry_type = "article" if journal else "misc"
+        entries.append(f"@{entry_type}{{{key},\n" + ",\n".join(body) + "\n}")
+    return "\n\n".join(entries) + "\n"
+
+
+def _needs_checking(df):
+    """Lines like 'Title: Limitations, Journal' for cells that look missing."""
+    lines = []
+    for _, row in df.iterrows():
+        fields = []
+        for field in FIELDS:
+            value = str(row.get(field, "")).strip().lower()
+            if value.startswith("unknown") or "llm extraction failed" in value:
+                fields.append(field)
+        if fields:
+            title = str(row.get("Title", "")) or str(row.get("Source_file", ""))
+            lines.append(f"{title}: {', '.join(fields)}")
+    return lines
+
+
+def _remove_paper(source: str):
+    """Drop one session paper from the matrix, the chat index and its slot."""
+    state = st.session_state
+    state.extra_rows = [
+        r for r in state.extra_rows if str(r.get("Source_file", "")) != source
+    ]
+    state.uploaded_chunks = [
+        c for c in state.uploaded_chunks if c.metadata.get("source") != source
+    ]
+    state.matrix_edits.pop(source, None)
+    file_id = state.file_ids_by_source.pop(source, None)
+    if file_id is not None:
+        state.uploaded_ids.discard(file_id)
+        state.removed_ids.add(file_id)
+    # The index is rebuilt from the remaining chunks when the chat next needs it.
+    state.session_store = None
+    state.session_store_dirty = True
+    state.matrix_editor_epoch += 1
+
+
 def _render_matrix(df):
     if df.empty:
         st.info("No papers yet. Add a PDF to see its matrix row here.")
@@ -1510,30 +2370,106 @@ def _render_matrix(df):
         "Year": "small",
         "Source_file": "small",
     }
-    st.dataframe(
-        df,
+    flagged = _needs_checking(df)
+    if flagged:
+        st.warning(
+            "These cells may be missing or wrong. Check them against the PDF "
+            "and fix them in the table below.\n\n"
+            + "\n".join(f"- {line}" for line in flagged[:10])
+        )
+
+    st.caption(
+        "Click a cell to fix it. Your edits are used in the chat and the "
+        "downloads for this session."
+    )
+    if st.session_state.matrix_edits:
+        if st.button("Undo my edits", icon=":material/undo:"):
+            st.session_state.matrix_edits = {}
+            st.session_state.matrix_editor_epoch += 1
+            st.rerun()
+
+    editor_key = f"matrix_editor_{st.session_state.matrix_editor_epoch}"
+    st.session_state.matrix_editor_sources = (
+        df["Source_file"].astype(str).tolist() if "Source_file" in df.columns else []
+    )
+    # Plain text columns, so an all-empty column still edits as text.
+    st.data_editor(
+        df.fillna("").astype(str),
         column_config={
             col: st.column_config.TextColumn(width=w)
             for col, w in widths.items()
             if col in df.columns
         },
+        disabled=["Source_file"],
+        num_rows="fixed",
         hide_index=True,
         width="stretch",
+        key=editor_key,
+        on_change=_save_matrix_edits,
+        args=(editor_key,),
     )
-    st.download_button(
-        "Download matrix as CSV",
-        data=df.to_csv(index=False).encode("utf-8"),
-        file_name="literature_matrix.csv",
-        mime="text/csv",
-        icon=":material/download:",
+
+    csv_col, excel_col, bib_col = st.columns(3)
+    with csv_col:
+        st.download_button(
+            "CSV",
+            data=df.to_csv(index=False).encode("utf-8"),
+            file_name="literature_matrix.csv",
+            mime="text/csv",
+            icon=":material/download:",
+            on_click="ignore",
+            width="stretch",
+            help="Download the matrix as CSV",
+        )
+    with excel_col:
+        st.download_button(
+            "Excel",
+            data=_matrix_to_excel(df),
+            file_name="literature_matrix.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            icon=":material/table_view:",
+            on_click="ignore",
+            width="stretch",
+            help="Download the matrix as an Excel workbook",
+        )
+    with bib_col:
+        st.download_button(
+            "BibTeX",
+            data=_matrix_to_bibtex(df).encode("utf-8"),
+            file_name="literature_matrix.bib",
+            mime="application/x-bibtex",
+            icon=":material/format_quote:",
+            on_click="ignore",
+            width="stretch",
+            help="Download references as a .bib file",
+        )
+    st.caption(
+        "The .bib file imports into Zotero, Mendeley or LaTeX. Missing "
+        "details are left out, so check each entry."
     )
-    st.download_button(
-        "Download matrix as Excel",
-        data=_matrix_to_excel(df),
-        file_name="literature_matrix.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        icon=":material/table_view:",
-    )
+
+    session_titles = {
+        str(row.get("Source_file", "")): str(row.get("Title", ""))
+        for row in st.session_state.extra_rows
+    }
+    if session_titles:
+        st.subheader("Remove a paper")
+        remove_col, button_col = st.columns([4, 1], vertical_alignment="bottom")
+        with remove_col:
+            selected_source = st.selectbox(
+                "Paper to remove from this session",
+                list(session_titles),
+                format_func=lambda source: session_titles[source] or source,
+            )
+        with button_col:
+            if st.button("Remove", icon=":material/delete:", width="stretch"):
+                _remove_paper(selected_source)
+                st.toast(f"Removed {session_titles[selected_source] or selected_source}")
+                st.rerun()
+        st.caption(
+            "Removed papers leave the matrix and the chat. To add a removed "
+            "upload again, reload the page."
+        )
 
 
 if __name__ == "__main__":
