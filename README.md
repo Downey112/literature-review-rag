@@ -46,9 +46,9 @@ Built with Streamlit, LangChain, FAISS, sentence-transformers
 - **Connect Mendeley** — after unlocking uploads, sign in with Mendeley,
   pick a folder and import papers that have a PDF attached (they share the
   10-PDF session limit). Title, authors, year and journal come from Mendeley.
-- **Connect Zotero** — after unlocking uploads, paste your own read-only
-  Zotero API key, pick a collection and import items whose PDF is stored in
-  Zotero (shares the same limit). No server setup is needed.
+- **Connect Zotero** — after unlocking uploads, sign in with Zotero (or
+  paste your own read-only API key), pick a collection and import items whose
+  PDF is stored in Zotero (shares the same limit).
 - **Study-room background** — a softened photo under a theme-coloured veil.
 - **New chat** — start a fresh conversation without losing uploaded papers.
 - **Light and dark themes** — follows the system setting.
@@ -92,18 +92,39 @@ The Mendeley section only appears when all three are set and uploads are
 unlocked. The sign-in lasts for the browser session only, and imported PDFs
 are not saved.
 
-### Connect Zotero (optional, no setup)
+### Connect Zotero (optional)
 
-Each user brings their own key:
+**Sign in with Zotero** works like the Mendeley button:
+
+1. Register an app at https://www.zotero.org/oauth/apps.
+2. Set its callback URL to where this app runs, for example
+   `https://luqman-literature-review-rag.streamlit.app/`.
+3. Add to `.env` or Streamlit Secrets:
+
+```
+ZOTERO_CLIENT_KEY=your_client_key
+ZOTERO_CLIENT_SECRET=your_client_secret
+ZOTERO_REDIRECT_URI=https://luqman-literature-review-rag.streamlit.app/
+```
+
+`ZOTERO_REDIRECT_URI` falls back to `MENDELEY_REDIRECT_URI` when it is empty.
+Sign-in asks Zotero for a read-only key to the user's own library (no notes,
+no write, no groups). The key is kept in the browser session only and is
+deleted from the user's Zotero account when they press **Disconnect Zotero**.
+If they just close the tab, the key stays listed at
+https://www.zotero.org/settings/keys, where they can delete it.
+
+Without these secrets (or under **Use an API key instead**), each user can
+paste their own key:
 
 1. Create a key at https://www.zotero.org/settings/keys/new with
    **Allow library access** ticked (read-only is enough).
 2. After unlocking uploads, paste it under **Connect Zotero**.
 
-The key is kept in the browser session only and is sent only to
-`api.zotero.org`: PDF downloads follow Zotero's redirect to its file storage
-without the key. Only PDFs stored in Zotero's own storage can be imported;
-linked files and WebDAV storage are not reachable through the Zotero API.
+Keys are sent only to `api.zotero.org`: PDF downloads follow Zotero's redirect
+to its file storage without the key. Only PDFs stored in Zotero's own storage
+can be imported; linked files and WebDAV storage are not reachable through the
+Zotero API.
 
 ## Usage
 

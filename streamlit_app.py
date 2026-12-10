@@ -9,8 +9,8 @@ The website: a Streamlit app for a literature review matrix + RAG chatbot.
 - Accepts password-protected, session-only PDF uploads for matrix extraction
   and retrieval. The app starts empty.
 - Accepts PDFs from Mendeley collections after owner OAuth authorization.
-- Accepts PDFs from a Zotero library with the user's own read-only API key,
-  kept for the browser session only.
+- Accepts PDFs from a Zotero library after the user signs in with Zotero or
+  pastes a read-only API key; the key is kept for the browser session only.
 - Compares selected papers and drafts a literature-review outline.
 - Lets users fix matrix cells, remove papers, and download CSV, Excel,
   BibTeX and the chat as Markdown.
@@ -24,6 +24,9 @@ Configuration (any of these, checked in order):
        MENDELEY_CLIENT_ID = "..."
        MENDELEY_CLIENT_SECRET = "..."
        MENDELEY_REDIRECT_URI = "https://..."
+       ZOTERO_CLIENT_KEY = "..."
+       ZOTERO_CLIENT_SECRET = "..."
+       ZOTERO_REDIRECT_URI = "https://..."  # optional, defaults to MENDELEY_REDIRECT_URI
   2. A .env file in the project root with the same variable names.
   3. Environment variables.
 """
@@ -38,6 +41,7 @@ from datetime import date
 from pathlib import Path, PureWindowsPath
 import re
 import secrets
+import threading
 import time
 from urllib.parse import urlencode, urljoin, urlparse
 
@@ -45,6 +49,8 @@ import ftfy
 import pandas as pd
 import requests
 import streamlit as st
+from oauthlib.oauth1.rfc5849.errors import OAuth1Error
+from requests_oauthlib import OAuth1Session
 from dotenv import load_dotenv
 from pypdf import PdfReader
 
@@ -125,7 +131,7 @@ def clean_text(text) -> str:
 
 
 def get_llm_config() -> dict:
-    """Collect LLM, upload, and Mendeley settings from secrets, .env, or the environment."""
+    """Collect LLM, upload, Mendeley and Zotero settings from secrets, .env, or the environment."""
     load_dotenv()
 
     def pick(name: str, default=None):
@@ -144,6 +150,11 @@ def get_llm_config() -> dict:
         "mendeley_client_id": pick("MENDELEY_CLIENT_ID"),
         "mendeley_client_secret": pick("MENDELEY_CLIENT_SECRET"),
         "mendeley_redirect_uri": pick("MENDELEY_REDIRECT_URI"),
+        "zotero_client_key": pick("ZOTERO_CLIENT_KEY"),
+        "zotero_client_secret": pick("ZOTERO_CLIENT_SECRET"),
+        "zotero_redirect_uri": (
+            pick("ZOTERO_REDIRECT_URI") or pick("MENDELEY_REDIRECT_URI")
+        ),
     }
 
 
@@ -1000,12 +1011,82 @@ def _mendeley_disconnect():
 ZOTERO_API_BASE = "https://api.zotero.org"
 ZOTERO_NEW_KEY_URL = "https://www.zotero.org/settings/keys/new"
 ZOTERO_KEY_INPUT_KEY = "_zotero_api_key_input"
-ZOTERO_SESSION_KEYS = ("zotero_api_key", "zotero_user_id", "zotero_username")
+ZOTERO_REQUEST_TOKEN_URL = "https://www.zotero.org/oauth/request"
+ZOTERO_AUTHORIZE_URL = "https://www.zotero.org/oauth/authorize"
+ZOTERO_ACCESS_TOKEN_URL = "https://www.zotero.org/oauth/access"
+ZOTERO_OAUTH_TTL_SECONDS = 600
+ZOTERO_OAUTH_MAX_PENDING = 500
+ZOTERO_SESSION_KEYS = (
+    "zotero_api_key",
+    "zotero_user_id",
+    "zotero_username",
+    "zotero_key_from_oauth",
+)
+
+
+@st.cache_resource
+def _zotero_oauth_store():
+    """Request-token secrets shared across sessions: the sign-in redirect
+    opens a new Streamlit session, so session_state can't hold them."""
+    return {"lock": threading.Lock(), "tokens": {}}
+
+
+def _prune_zotero_oauth_tokens(tokens, now):
+    for token in [t for t, (_, ts) in tokens.items() if now - ts >= ZOTERO_OAUTH_TTL_SECONDS]:
+        tokens.pop(token, None)
+
+
+def _store_zotero_request_token(request_token, token_secret):
+    store = _zotero_oauth_store()
+    with store["lock"]:
+        now = time.time()
+        tokens = store["tokens"]
+        _prune_zotero_oauth_tokens(tokens, now)
+        tokens[request_token] = (token_secret, now)
+        while len(tokens) > ZOTERO_OAUTH_MAX_PENDING:
+            oldest = min(tokens, key=lambda t: tokens[t][1])
+            tokens.pop(oldest, None)
+
+
+def _zotero_request_token_pending(request_token) -> bool:
+    store = _zotero_oauth_store()
+    with store["lock"]:
+        _prune_zotero_oauth_tokens(store["tokens"], time.time())
+        return request_token in store["tokens"]
+
+
+def _pop_zotero_request_secret(request_token):
+    """Single use: a request token can be exchanged only once."""
+    store = _zotero_oauth_store()
+    with store["lock"]:
+        _prune_zotero_oauth_tokens(store["tokens"], time.time())
+        entry = store["tokens"].pop(request_token, None)
+    return entry[0] if entry else None
+
+
+def _zotero_oauth_configured(cfg) -> bool:
+    return bool(
+        cfg["zotero_client_key"]
+        and cfg["zotero_client_secret"]
+        and cfg["zotero_redirect_uri"]
+    )
+
+
+def _zotero_revoke_key(key):
+    """Best effort: delete a key the app created through sign-in."""
+    try:
+        requests.delete(
+            f"{ZOTERO_API_BASE}/keys/{key}", headers=_zotero_headers(key), timeout=15
+        )
+    except requests.RequestException:
+        pass
 
 
 def _clear_zotero_session():
     for key in ZOTERO_SESSION_KEYS:
         st.session_state.pop(key, None)
+    st.session_state.zotero_request_token = None
+    st.session_state.zotero_connect_error = None
     st.session_state.zotero_collections_cache = None
     st.session_state.zotero_items_cache = {}
 
@@ -1036,13 +1117,9 @@ def _zotero_request(url: str, params=None, api_key=None, **kwargs):
     return response
 
 
-def _handle_zotero_connect():
-    """Form callback: check the key, keep only what the app needs."""
-    key = str(st.session_state.pop(ZOTERO_KEY_INPUT_KEY, "") or "").strip()
-    st.session_state.zotero_connect_error = None
-    if not key:
-        st.session_state.zotero_connect_error = "Enter a Zotero API key."
-        return
+def _zotero_activate_key(key):
+    """Check library and file access, then keep the key and account details.
+    Returns an error message, or None on success."""
     try:
         response = requests.get(
             f"{ZOTERO_API_BASE}/keys/current",
@@ -1050,35 +1127,88 @@ def _handle_zotero_connect():
             timeout=30,
         )
     except requests.RequestException:
-        st.session_state.zotero_connect_error = (
-            "Could not reach Zotero. Check your connection and try again."
-        )
-        return
+        return "Could not reach Zotero. Check your connection and try again."
     if response.status_code in (403, 404):
-        st.session_state.zotero_connect_error = "Zotero did not accept that key."
-        return
+        return "Zotero did not accept that key."
     try:
         response.raise_for_status()
         info = response.json()
         user_access = (info.get("access") or {}).get("user") or {}
         user_id = info["userID"]
-    except (requests.RequestException, ValueError, KeyError, AttributeError):
-        st.session_state.zotero_connect_error = (
-            "Zotero returned an unexpected reply. Try again."
-        )
-        return
+    except (requests.RequestException, ValueError, KeyError, AttributeError, TypeError):
+        return "Zotero returned an unexpected reply. Try again."
     # The API only links stored PDFs when the key may read library files.
     if user_access.get("library") is not True or user_access.get("files") is not True:
-        st.session_state.zotero_connect_error = (
+        return (
             "This key can't read your library files. Create a key with "
             "\"Allow library access\" ticked."
         )
-        return
     st.session_state.zotero_api_key = key
     st.session_state.zotero_user_id = str(user_id)
     st.session_state.zotero_username = str(info.get("username") or "your account")
     st.session_state.zotero_collections_cache = None
     st.session_state.zotero_items_cache = {}
+    return None
+
+
+def _handle_zotero_connect():
+    """Form callback: check the key, keep only what the app needs."""
+    key = str(st.session_state.pop(ZOTERO_KEY_INPUT_KEY, "") or "").strip()
+    st.session_state.zotero_connect_error = None
+    if not key:
+        st.session_state.zotero_connect_error = "Enter a Zotero API key."
+        return
+    error = _zotero_activate_key(key)
+    st.session_state.zotero_connect_error = error
+    if error is None:
+        st.session_state.zotero_key_from_oauth = False
+
+
+def _handle_zotero_oauth(cfg):
+    """Handle the Zotero sign-in return before rendering upload controls."""
+    if not _zotero_oauth_configured(cfg) or "oauth_token" not in st.query_params:
+        return
+
+    request_token = str(st.query_params.get("oauth_token") or "")
+    verifier = st.query_params.get("oauth_verifier")
+    # Clear early: a request token can be exchanged only once.
+    st.query_params.clear()
+
+    token_secret = _pop_zotero_request_secret(request_token)
+    if not verifier:
+        st.error("Zotero sign-in cancelled. Connect again to retry.")
+        return
+    if not token_secret:
+        st.error("Zotero sign-in expired. Connect again.")
+        return
+
+    try:
+        oauth = OAuth1Session(
+            str(cfg["zotero_client_key"]),
+            client_secret=str(cfg["zotero_client_secret"]),
+            resource_owner_key=request_token,
+            resource_owner_secret=token_secret,
+        )
+        access_data = oauth.fetch_access_token(
+            ZOTERO_ACCESS_TOKEN_URL, verifier=str(verifier), timeout=30
+        )
+        # Zotero returns the new API key as the access token secret.
+        key = str(access_data.get("oauth_token_secret") or "")
+        if not key:
+            raise ValueError("Missing access key.")
+    except (requests.RequestException, OAuth1Error, ValueError, TypeError, KeyError):
+        st.error("Could not connect to Zotero. Try connecting again.")
+        return
+
+    error = _zotero_activate_key(key)
+    if error:
+        _zotero_revoke_key(key)
+        st.error(error)
+        return
+    st.session_state.zotero_key_from_oauth = True
+    # The redirect opened a new session; only an unlocked session could start
+    # sign-in, because request tokens are created after the unlock.
+    st.session_state.uploads_unlocked = True
 
 
 def _zotero_get_paginated(url: str, params=None):
@@ -1267,43 +1397,109 @@ def _zotero_download_pdf(item, title: str):
     return _safe_pdf_filename("", title), data
 
 
+def _render_zotero_key_form():
+    with st.form("zotero_connect"):
+        st.text_input(
+            "Zotero API key",
+            type="password",
+            key=ZOTERO_KEY_INPUT_KEY,
+            help=(
+                "Create a read-only key with \"Allow library access\" "
+                "ticked. It is kept for this browser session only."
+            ),
+        )
+        st.form_submit_button(
+            "Connect Zotero",
+            icon=":material/link:",
+            on_click=_handle_zotero_connect,
+        )
+    st.caption(f"[Create a read-only Zotero key]({ZOTERO_NEW_KEY_URL})")
+    if st.session_state.get("zotero_connect_error"):
+        st.error(st.session_state.zotero_connect_error)
+
+
+def _zotero_session_request_token(cfg):
+    """One request token per browser session, renewed when used or old."""
+    saved = st.session_state.get("zotero_request_token")
+    if saved:
+        token, created_ts = saved
+        if time.time() - created_ts < ZOTERO_OAUTH_TTL_SECONDS - 60 and (
+            _zotero_request_token_pending(token)
+        ):
+            return token
+    st.session_state.zotero_request_token = None
+    try:
+        oauth = OAuth1Session(
+            str(cfg["zotero_client_key"]),
+            client_secret=str(cfg["zotero_client_secret"]),
+            callback_uri=str(cfg["zotero_redirect_uri"]),
+        )
+        data = oauth.fetch_request_token(ZOTERO_REQUEST_TOKEN_URL, timeout=30)
+        token = str(data.get("oauth_token") or "")
+        secret = str(data.get("oauth_token_secret") or "")
+        if not token or not secret:
+            raise ValueError("Missing request token.")
+    except (requests.RequestException, OAuth1Error, ValueError, TypeError, KeyError):
+        return None
+    _store_zotero_request_token(token, secret)
+    st.session_state.zotero_request_token = (token, time.time())
+    return token
+
+
 def _render_zotero_controls(cfg):
     if not st.session_state.get("uploads_unlocked"):
         return
 
     st.subheader("Connect Zotero")
     if not st.session_state.get("zotero_api_key"):
-        with st.form("zotero_connect"):
-            st.text_input(
-                "Zotero API key",
-                type="password",
-                key=ZOTERO_KEY_INPUT_KEY,
-                help=(
-                    "Create a read-only key with \"Allow library access\" "
-                    "ticked. It is kept for this browser session only."
-                ),
+        if not _zotero_oauth_configured(cfg):
+            _render_zotero_key_form()
+            return
+        request_token = _zotero_session_request_token(cfg)
+        if request_token:
+            authorize_params = urlencode(
+                {
+                    "oauth_token": request_token,
+                    "name": "Literature Review RAG",
+                    "library_access": 1,
+                    "notes_access": 0,
+                    "write_access": 0,
+                    "all_groups": "none",
+                }
             )
-            st.form_submit_button(
-                "Connect Zotero",
+            st.link_button(
+                "Sign in with Zotero",
+                url=f"{ZOTERO_AUTHORIZE_URL}?{authorize_params}",
                 icon=":material/link:",
-                on_click=_handle_zotero_connect,
             )
-        st.caption(f"[Create a read-only Zotero key]({ZOTERO_NEW_KEY_URL})")
-        if st.session_state.get("zotero_connect_error"):
-            st.error(st.session_state.zotero_connect_error)
+            st.caption("Sign-in continues in a new tab.")
+        else:
+            st.error("Could not reach Zotero sign-in. Try again, or use an API key.")
+        with st.expander("Use an API key instead"):
+            _render_zotero_key_form()
         return
 
-    st.caption(
-        f"Connected as {st.session_state.get('zotero_username', 'your account')}. "
-        "Your key is kept for this browser session only. PDFs you import are "
-        "not saved."
-    )
+    username = st.session_state.get("zotero_username", "your account")
+    if st.session_state.get("zotero_key_from_oauth"):
+        st.caption(
+            f"Signed in as {username}. The app's access key is kept for this "
+            "browser session only and is deleted from your Zotero account when "
+            "you disconnect. PDFs you import are not saved."
+        )
+    else:
+        st.caption(
+            f"Connected as {username}. Your key is kept for this browser "
+            "session only. PDFs you import are not saved."
+        )
     if cfg["api_key"]:
         st.caption(
             f"Their text is sent to the LLM ({cfg['model']}) to fill the "
             "matrix and answer questions."
         )
     if st.button("Disconnect Zotero", icon=":material/link_off:"):
+        key = st.session_state.get("zotero_api_key")
+        if key and st.session_state.get("zotero_key_from_oauth"):
+            _zotero_revoke_key(key)
         _clear_zotero_session()
         st.rerun()
 
@@ -1426,6 +1622,9 @@ def _init_state():
         "mendeley_documents_cache": {},
         "mendeley_picker_epoch": 0,
         "zotero_picker_epoch": 0,
+        "zotero_request_token": None,
+        "zotero_key_from_oauth": False,
+        "zotero_connect_error": None,
         "zotero_collections_cache": None,
         "zotero_items_cache": {},
         "compare_result": None,
@@ -1956,6 +2155,7 @@ def main():
 
     # OAuth callback handling happens before upload controls render.
     _handle_mendeley_oauth(cfg)
+    _handle_zotero_oauth(cfg)
 
     base_df = None
     if CSV_PATH.exists():
