@@ -1,4 +1,4 @@
-streamlit>=1.46
+streamlit>=1.68
 langchain>=0.2
 langchain-community>=0.2
 langchain-openai>=0.1

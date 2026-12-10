@@ -1766,6 +1766,7 @@ def _show_result(result, current_sources, file_name, label):
         file_name=file_name,
         mime="text/markdown",
         icon=":material/download:",
+        on_click="ignore",
     )
 
 
@@ -2001,7 +2002,9 @@ def main():
             ":material/forum: Ask the papers",
             ":material/table_view: Read the papers",
             ":material/compare_arrows: Compare & outline",
-        ]
+        ],
+        # A stable key keeps the open tab across reruns (cell edits, removals).
+        key="main_tabs",
     )
     # Fill the matrix tab first: the chat tab may need to build the search
     # index, which is slow with many papers, and the matrix should not wait.
@@ -2030,6 +2033,7 @@ def _render_chat(cfg, df):
             file_name="paper_chat.md",
             mime="text/markdown",
             icon=":material/download:",
+            on_click="ignore",
         )
 
     retriever = _get_active_retriever()
@@ -2413,6 +2417,7 @@ def _render_matrix(df):
             file_name="literature_matrix.csv",
             mime="text/csv",
             icon=":material/download:",
+            on_click="ignore",
             width="stretch",
             help="Download the matrix as CSV",
         )
@@ -2423,6 +2428,7 @@ def _render_matrix(df):
             file_name="literature_matrix.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             icon=":material/table_view:",
+            on_click="ignore",
             width="stretch",
             help="Download the matrix as an Excel workbook",
         )
@@ -2433,6 +2439,7 @@ def _render_matrix(df):
             file_name="literature_matrix.bib",
             mime="application/x-bibtex",
             icon=":material/format_quote:",
+            on_click="ignore",
             width="stretch",
             help="Download references as a .bib file",
         )
