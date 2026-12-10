@@ -1894,7 +1894,8 @@ COMPARE_PROMPT = ChatPromptTemplate.from_messages(
             "system",
             "You compare research papers for a literature review. "
             + GROUNDING_RULES
-            + "\n\nReturn Markdown: first one table with a row per aspect "
+            + "\n\nReturn Markdown with no heading before the table: first "
+            "one table with a row per aspect "
             "({aspects}) and a column per paper (use short paper titles as "
             "column headers). Keep cells short and cite [file] or "
             "[file, p. N] in each cell. Then '#### Similarities' and "
@@ -1979,19 +1980,108 @@ def _render_evidence(evidence):
             st.markdown(f"{heading}\n\n> {excerpt}")
 
 
-def _show_result(result, current_sources, file_name, label):
+def _split_table_row(line: str):
+    cells = re.split(r"(?<!\\)\|", line.strip().strip("|"))
+    return [_plain_cell(c) for c in cells]
+
+
+def _plain_cell(text: str) -> str:
+    text = re.sub(r"<br\s*/?>", "\n", text.replace("\\|", "|"), flags=re.I)
+    text = re.sub(r"(\*\*|__)(.+?)\1", r"\2", text)
+    return text.strip()
+
+
+def _markdown_table_parts(markdown: str):
+    """Split LLM Markdown into (first table as DataFrame, other lines).
+    Returns (None, lines) when there is no usable table."""
+    lines = markdown.splitlines()
+    for start in range(len(lines) - 1):
+        if lines[start].strip().startswith("|") and re.fullmatch(
+            r"\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?", lines[start + 1].strip()
+        ):
+            end = start + 2
+            while end < len(lines) and lines[end].strip().startswith("|"):
+                end += 1
+            header = _split_table_row(lines[start])
+            header = [h or f"Column {i + 1}" for i, h in enumerate(header)]
+            rows = []
+            for line in lines[start + 2 : end]:
+                cells = _split_table_row(line)
+                cells = (cells + [""] * len(header))[: len(header)]
+                rows.append(cells)
+            if not rows:
+                break
+            # Duplicate headers (two papers with one short title) must stay apart.
+            seen = {}
+            for i, h in enumerate(header):
+                seen[h] = seen.get(h, 0) + 1
+                if seen[h] > 1:
+                    header[i] = f"{h} ({seen[h]})"
+            return pd.DataFrame(rows, columns=header), lines[:start] + lines[end:]
+    return None, lines
+
+
+def _comparison_to_excel(markdown: str):
+    """Comparison table on one sheet, similarities/differences on another.
+    Returns None when the answer has no table."""
+    from openpyxl.styles import Alignment, Font
+    from openpyxl.utils import get_column_letter
+
+    table, rest = _markdown_table_parts(markdown)
+    if table is None:
+        return None
+    notes = [_plain_cell(re.sub(r"^\s*(#+|[-*])\s*", "", line)) for line in rest]
+    notes = pd.DataFrame({"Notes": [n for n in notes if n]})
+    buffer = io.BytesIO()
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        table.to_excel(writer, index=False, sheet_name="Comparison")
+        sheet = writer.sheets["Comparison"]
+        sheet.freeze_panes = "B2"
+        for cell in sheet[1]:
+            cell.font = Font(bold=True)
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+        for idx in range(1, len(table.columns) + 1):
+            sheet.column_dimensions[get_column_letter(idx)].width = 18 if idx == 1 else 40
+        for row in sheet.iter_rows(min_row=2):
+            for cell in row:
+                cell.alignment = Alignment(wrap_text=True, vertical="top")
+            row[0].font = Font(bold=True)
+        if not notes.empty:
+            notes.to_excel(writer, index=False, sheet_name="Notes")
+            notes_sheet = writer.sheets["Notes"]
+            notes_sheet.column_dimensions["A"].width = 110
+            notes_sheet["A1"].font = Font(bold=True)
+            for row in notes_sheet.iter_rows(min_row=2):
+                row[0].alignment = Alignment(wrap_text=True, vertical="top")
+    return buffer.getvalue()
+
+
+def _show_result(result, current_sources, file_name, label, excel_label=None):
     if set(result["papers"]) != set(current_sources):
         st.caption("Built from an earlier selection.")
     st.markdown(result["markdown"])
     _render_evidence(result.get("evidence", []))
-    st.download_button(
-        label,
-        data=result["markdown"].encode("utf-8"),
-        file_name=file_name,
-        mime="text/markdown",
-        icon=":material/download:",
-        on_click="ignore",
-    )
+    excel = _comparison_to_excel(result["markdown"]) if excel_label else None
+    md_col, xl_col = st.columns(2) if excel else (st.container(), None)
+    with md_col:
+        st.download_button(
+            label,
+            data=result["markdown"].encode("utf-8"),
+            file_name=file_name,
+            mime="text/markdown",
+            icon=":material/download:",
+            on_click="ignore",
+        )
+    if excel:
+        with xl_col:
+            st.download_button(
+                excel_label,
+                data=excel,
+                file_name=file_name.rsplit(".", 1)[0] + ".xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                icon=":material/table_view:",
+                on_click="ignore",
+            )
 
 
 def _render_compare(cfg, df):
@@ -2081,6 +2171,7 @@ def _render_compare(cfg, df):
             selected,
             "paper_comparison.md",
             "Download comparison",
+            excel_label="Download comparison as Excel",
         )
     if st.session_state.outline_result:
         st.markdown("#### Review outline")
@@ -2128,6 +2219,17 @@ BACKGROUND_CSS = """
     padding-top: 3rem;
 }
 [data-testid="stBottom"] > div { background: transparent; }
+/* Wide Markdown tables from the LLM (compare, chat) scroll inside the
+   panel instead of spilling over the background. */
+[data-testid="stMarkdownContainer"] table {
+    display: block; max-width: 100%; overflow-x: auto;
+}
+[data-testid="stMarkdownContainer"] th,
+[data-testid="stMarkdownContainer"] td {
+    min-width: 10rem; max-width: 22rem; vertical-align: top;
+}
+[data-testid="stMarkdownContainer"] th:first-child,
+[data-testid="stMarkdownContainer"] td:first-child { min-width: 7rem; }
 /* Streamlit fades captions to 0.6 opacity (3.95:1 on the light
    ground); 0.72 keeps them secondary but above 4.5:1 contrast. */
 [data-testid="stCaptionContainer"] { opacity: .72 !important; }
