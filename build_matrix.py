@@ -79,6 +79,15 @@ the middle that mention limitations or future work, joined by
 are usually near the end. Write every field about the paper itself: never
 mention the provided text, truncation or omitted parts.
 
+The text may also contain standalone page markers in the form "[Page N]".
+These identify 1-based PDF page positions. In every sentence or claim in
+Methodology, Results, Limitations and Research Gap, put its supporting page
+citation at the end, using "(p. 5)" for one page or "(pp. 5-6)" for a
+continuous range. Use a plain hyphen (-) for page ranges and use only page
+numbers shown in the markers. Do not add page numbers to Title, Authors,
+Year or Journal. If there are no page markers, for example in a .txt file,
+do not add page numbers.
+
 If the document is not a research paper at all (for example an invoice,
 policy, letter or form), return "unknown" for every field.
 
@@ -157,6 +166,12 @@ TAIL_CHARS = 16000
 OMITTED_MARKER = "\n\n[... part of the paper omitted ...]\n\n"
 MIDDLE_CHARS = 8000
 MIDDLE_WINDOW = 1200
+# Page markers let the LLM cite the PDF page each claim comes from.
+PAGE_MARKER = "[Page {n}]"
+PAGE_MARKER_RE = re.compile(r"^\[Page \d+\]$", re.MULTILINE)
+PAGE_CITATION_RE = re.compile(
+    r"\((?:(?:pp?|pages?)\.?)\s*\d+(?:\s*[-–—]\s*\d+|\s*,\s*\d+)*\)"
+)
 LIMITATION_WORDS = re.compile(
     r"limitation|future (?:work|research|stud)|further (?:work|research|stud)"
     r"|shortcoming|drawback",
@@ -166,6 +181,24 @@ REFERENCES_HEADING = re.compile(
     r"^\s*(?:\d+\.?\s*)?(?:references|bibliography|reference list)\s*$",
     re.IGNORECASE | re.MULTILINE,
 )
+
+
+def paper_text_with_pages(page_texts: list[tuple[int, str]]) -> str:
+    """Join page text, each page headed by its 1-based PDF page marker."""
+    return "\n\n".join(
+        f"{PAGE_MARKER.format(n=page_number)}\n{text}"
+        for page_number, text in page_texts
+    )
+
+
+def _carry_page_marker(part: str, start: int, full_text: str) -> str:
+    """Keep the source page visible when a selected slice starts mid-page."""
+    if re.match(r"\s*\[Page \d+\](?:\s|$)", part):
+        return part
+    markers = list(PAGE_MARKER_RE.finditer(full_text, 0, start))
+    if not markers:
+        return part
+    return f"{markers[-1].group(0)}\n{part}"
 
 
 def prepare_paper_text(paper_text: str) -> str:
@@ -191,10 +224,10 @@ def prepare_paper_text(paper_text: str) -> str:
             continue
         if end - start > budget:
             break
-        parts.append(middle[start:end])
+        parts.append(_carry_page_marker(middle[start:end], HEAD_CHARS + start, text))
         budget -= end - start
         last_end = end
-    parts.append(tail)
+    parts.append(_carry_page_marker(tail, len(text) - TAIL_CHARS, text))
     return OMITTED_MARKER.join(parts)
 
 
@@ -224,7 +257,21 @@ def _parse_json_object(content: str) -> dict:
         return json.loads(content[start : end + 1])
 
 
-def extract_fields_llm(llm, paper_text: str) -> dict:
+def strip_bad_pages(text: str, page_count: int) -> str:
+    """Remove page citations outside the PDF (LLM guesses) and tidy spacing."""
+
+    def keep_valid_citation(match):
+        pages = [int(number) for number in re.findall(r"\d+", match.group(0))]
+        if any(page < 1 or page > page_count for page in pages):
+            return ""
+        return match.group(0)
+
+    text = PAGE_CITATION_RE.sub(keep_valid_citation, text)
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    return re.sub(r"[ \t]+([.,;:!?])", r"\1", text)
+
+
+def extract_fields_llm(llm, paper_text: str, page_count: int | None = None) -> dict:
     """Ask the LLM to extract the eight fields; return a dict.
 
     Retries once if the reply is not valid JSON. If both tries fail, falls
@@ -238,7 +285,13 @@ def extract_fields_llm(llm, paper_text: str) -> dict:
             fields = _parse_json_object(str(response.content))
             if not isinstance(fields, dict):
                 raise ValueError("LLM reply is not a JSON object")
-            return {f: str(fields.get(f, "unknown")) for f in FIELDS}
+            extracted = {f: str(fields.get(f, "unknown")) for f in FIELDS}
+            if page_count is not None:
+                extracted = {
+                    field: strip_bad_pages(value, page_count)
+                    for field, value in extracted.items()
+                }
+            return extracted
         except Exception as exc:  # noqa: BLE001
             last_error = exc
     print(f"WARNING: LLM extraction failed ({last_error}); using heuristics.")
@@ -313,7 +366,13 @@ def main():
         full_text = "\n".join(doc.page_content for doc in docs)
         if llm:
             print(f"Extracting fields from {path.name} ...")
-            row = extract_fields_llm(llm, full_text)
+            if path.suffix.lower() == ".pdf":
+                paper_text = paper_text_with_pages(
+                    [(int(doc.metadata["page"]) + 1, doc.page_content) for doc in docs]
+                )
+                row = extract_fields_llm(llm, paper_text, page_count=len(docs))
+            else:
+                row = extract_fields_llm(llm, full_text)
         else:
             print(f"Extracting fields from {path.name} (heuristics) ...")
             row = extract_fields_heuristic(full_text)
