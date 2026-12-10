@@ -1139,13 +1139,26 @@ def _zotero_fetch_items(collection_key):
     return items
 
 
-def _zotero_pdf_link(item):
-    """The stored PDF link of a top-level item, or None."""
+def _zotero_is_standalone_pdf(item) -> bool:
+    """A PDF dropped into Zotero on its own, with no paper record above it."""
+    data = (item.get("data") or {}) if isinstance(item, dict) else {}
+    return (
+        data.get("itemType") == "attachment"
+        and data.get("contentType") == "application/pdf"
+        # Only files kept in Zotero's storage can be downloaded; linked files can't.
+        and data.get("linkMode") in ("imported_file", "imported_url")
+    )
+
+
+def _zotero_pdf_key(item):
+    """Key of the item's stored PDF (its best attachment, or itself), or None."""
     if not isinstance(item, dict):
         return None
     attachment = (item.get("links") or {}).get("attachment") or {}
     if attachment.get("attachmentType") == "application/pdf" and attachment.get("href"):
-        return attachment
+        return urlparse(str(attachment["href"])).path.rstrip("/").split("/")[-1] or None
+    if _zotero_is_standalone_pdf(item) and item.get("key"):
+        return str(item["key"])
     return None
 
 
@@ -1184,6 +1197,9 @@ def _format_zotero_authors(creators):
 
 def _zotero_item_label(item) -> str:
     data = item.get("data") or {}
+    if _zotero_is_standalone_pdf(item):
+        name = str(data.get("title") or data.get("filename") or "Untitled PDF").strip()
+        return f"{name} · PDF only, details read from the file"
     parts = [
         str(data.get("title") or "Untitled").strip(),
         _zotero_year(item),
@@ -1194,11 +1210,10 @@ def _zotero_item_label(item) -> str:
 
 def _zotero_download_pdf(item, title: str):
     """Download an item's stored PDF. The API key never leaves api.zotero.org."""
-    link = _zotero_pdf_link(item)
+    attachment_key = _zotero_pdf_key(item)
     user_id = st.session_state.get("zotero_user_id")
-    if not link or not user_id:
+    if not attachment_key or not user_id:
         return None, None
-    attachment_key = urlparse(str(link["href"])).path.rstrip("/").split("/")[-1]
     url = f"{ZOTERO_API_BASE}/users/{user_id}/items/{attachment_key}/file"
     response = _zotero_request(url, allow_redirects=False, stream=True)
     if response is None:
@@ -1245,6 +1260,10 @@ def _zotero_download_pdf(item, title: str):
     if not data.startswith(b"%PDF"):
         st.warning(f"{title}: the stored file is not a PDF, so it was skipped.")
         return None, None
+    # Loose PDFs keep their own file name; papers are named after their title.
+    stored_name = (item.get("data") or {}).get("filename")
+    if _zotero_is_standalone_pdf(item) and stored_name:
+        return _safe_pdf_filename(stored_name, title), data
     return _safe_pdf_filename("", title), data
 
 
@@ -1317,11 +1336,11 @@ def _render_zotero_controls(cfg):
     available = {
         str(item["key"]): item
         for item in items
-        if _zotero_pdf_link(item)
+        if _zotero_pdf_key(item)
         and item.get("key")
         and f"zotero:{item['key']}" not in already_imported
     }
-    if not any(_zotero_pdf_link(item) for item in items):
+    if not any(_zotero_pdf_key(item) for item in items):
         st.info(
             "No items in this collection have a PDF stored in Zotero. Linked "
             "files and WebDAV storage can't be read through the Zotero API."
@@ -1361,17 +1380,23 @@ def _render_zotero_controls(cfg):
                     status.update(label=f"Skipped {title}: no PDF available", state="error")
                     continue
                 status.update(label=f"Downloaded {filename}", state="complete")
+            if _zotero_is_standalone_pdf(item):
+                # No paper record in Zotero: let the extraction read title,
+                # authors and year from the PDF itself.
+                metadata = None
+            else:
+                metadata = {
+                    "Title": title,
+                    "Authors": _format_zotero_authors(data.get("creators")),
+                    "Year": _zotero_year(item),
+                    "Journal": _zotero_publication(data),
+                }
             imports.append(
                 {
                     "name": filename,
                     "data": pdf_bytes,
                     "file_id": f"zotero:{item_key}",
-                    "metadata": {
-                        "Title": title,
-                        "Authors": _format_zotero_authors(data.get("creators")),
-                        "Year": _zotero_year(item),
-                        "Journal": _zotero_publication(data),
-                    },
+                    "metadata": metadata,
                 }
             )
         if imports:
