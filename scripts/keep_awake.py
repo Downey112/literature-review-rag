@@ -71,7 +71,9 @@ def visit_once(browser) -> None:
         while time.monotonic() < deadline:
             if not woke:
                 woke = click_wake_button(page)
-            for frame in app_frames(page):
+            # The app used to sit in an iframe ("/~/+/"); it now loads at the
+            # top level, so check every frame including the main one.
+            for frame in page.frames:
                 try:
                     if READY_TEXT in frame.locator("body").inner_text(timeout=1_000):
                         print(f"App loaded ({READY_TEXT!r} visible); staying {STAY_S} s.")
