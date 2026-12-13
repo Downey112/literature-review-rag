@@ -186,14 +186,14 @@ _UP = _forms(
     "increase", "improve", "raise", "boost", "enhance", "gain", "rise",
     "outperform", "strengthen", "grow", "exceed", "speed",
 ) | {"higher", "better", "larger", "greater", "faster", "stronger",
-     "rose", "risen", "grew", "grown", "positive", "positively"}
+     "rose", "risen", "grew", "grown", "positive", "positively", "more"}
 _UP.discard("boosting")  # "gradient boosting" is a method, not a direction
 _DOWN = _forms(
     "decrease", "reduce", "lower", "worsen", "decline", "drop", "fall",
     "underperform", "weaken", "shrink", "hurt", "harm", "degrade", "impair",
     "slow", "lose",
 ) | {"worse", "smaller", "fewer", "slower", "weaker", "loss",
-     "losses", "fell", "fallen", "lost", "negative", "negatively"}
+     "losses", "fell", "fallen", "lost", "negative", "negatively", "less"}
 
 
 def _direction_ok(statement: str, source: str) -> bool:
@@ -204,6 +204,23 @@ def _direction_ok(statement: str, source: str) -> bool:
         return False
     if words & _DOWN and source_words & _UP and not source_words & _DOWN:
         return False
+    return True
+
+
+_NEGATING_PREFIXES = ("un", "in", "im", "ir", "il", "non", "dis")
+
+
+def _polarity_ok(statement: str, source: str) -> bool:
+    """'successful' must not ride on 'unsuccessful' (or the reverse): a
+    word whose only source form carries a negating prefix is a flip."""
+    st = set(_WORD.findall(normalise(statement)))
+    src = set(_WORD.findall(normalise(source)))
+    for word in st - src:
+        for prefix in _NEGATING_PREFIXES:
+            if len(word) - len(prefix) >= 5 and word.startswith(prefix) and word[len(prefix):] in src:
+                return False
+            if len(word) >= 5 and prefix + word in src:
+                return False
     return True
 
 
@@ -422,6 +439,7 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
     if best is not None and (
         has_negation(statement) != has_negation(best)
         or not _direction_ok(statement, best)
+        or not _polarity_ok(statement, best)
         or not _certainty_ok(statement, best)
     ):
         return False

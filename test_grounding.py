@@ -571,3 +571,27 @@ def test_hedge_removed_or_causal_upgrade_is_rejected(statement, source):
 ])
 def test_faithful_hedging_and_causality_still_pass(statement, source):
     assert supported(statement, [source])
+
+
+def test_negating_prefix_flip_is_rejected():
+    from grounding import supported
+    assert not supported("The intervention was unsuccessful in improving scores.",
+                         ["The intervention was successful in improving scores."])
+    assert not supported("The intervention was successful in improving scores.",
+                         ["The intervention was unsuccessful in improving scores."])
+
+
+def test_more_fewer_flip_is_rejected():
+    from grounding import supported
+    assert not supported("Dropout was fewer than 10 participants.",
+                         ["Dropout was more than 10 participants."])
+    assert not supported("Dropout was more than 10 participants.",
+                         ["Dropout was fewer than 10 participants."])
+
+
+def test_honest_paraphrases_still_pass_polarity():
+    from grounding import supported
+    assert supported("The intervention was successful in improving scores.",
+                     ["The intervention was successful in improving scores."])
+    assert supported("Dropout was more than 10 participants.",
+                     ["Dropout was more than 10 participants overall."])
