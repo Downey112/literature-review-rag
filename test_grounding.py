@@ -482,3 +482,65 @@ class ProbeLeakTests(unittest.TestCase):
             "Learning high quality word vectors from a 1.6 billion words data set takes less than a day [E1].",
             labels, 1)
         self.assertEqual(removed, 0)
+
+
+class CodexRound3Tests(unittest.TestCase):
+    """Codex review of the 2026-12-14 fixes: leaks and false drops."""
+
+    def _kept(self, claim, quote, page):
+        _, evidence, _ = verify_extraction({"Results": [_claim(claim, quote, 1)]}, [(1, page)])
+        return bool(evidence["Results"])
+
+    def _dropped(self, answer, labels):
+        return verify_answer(answer, labels, len(labels))[1] > 0
+
+    def test_quote_cut_from_negated_sentence(self):
+        q = "Dropout improved accuracy across all validation folds."
+        self.assertFalse(self._kept(q, q, "The authors did not find that dropout improved accuracy across all validation folds."))
+
+    def test_fuzzy_quote_cannot_drop_a_negating_prefix(self):
+        page = "The intervention was ineffective at reducing hospital admissions during the twelve week follow-up period."
+        fake = page.replace("ineffective", "effective")
+        self.assertFalse(self._kept(fake, fake, page))
+
+    def test_direction_judged_per_clause(self):
+        q = "Dropout decreased accuracy, while augmentation increased recall."
+        self.assertFalse(self._kept("Dropout increased accuracy.", q, q))
+
+    def test_acronym_results_swapped_between_papers(self):
+        self.assertTrue(self._dropped(
+            "CNN achieved 90% accuracy, while SVM achieved 80% accuracy [E1, E2].",
+            {"E1": "The SVM achieved 90% accuracy.", "E2": "The CNN achieved 80% accuracy."}))
+
+    def test_signed_and_grouped_numbers(self):
+        self.assertTrue(self._dropped(
+            "The treatment yielded −5 mV, and the control yielded −2 mV [E1].",
+            {"E1": "The treatment yielded −2 mV, and the control yielded −5 mV."}))
+        self.assertTrue(self._dropped(
+            "The concentration reached 1,234.5 mg/L [E1].", {"E1": "The concentration reached 1,234.1 mg/L."}))
+
+    def test_claims_hidden_in_formatting(self):
+        labels = {"E1": "The model used dropout."}
+        line = "The model used dropout [E1]."
+        for fake, word in (("## Dropout failed", "failed"),
+                           ("| Dropout eliminated all errors |\n| --- |", "eliminated"),
+                           ("Dropout eliminated every error. $$x=x$$", "every")):
+            self.assertNotIn(word, verify_answer(fake + "\n" + line, labels, 1)[0])
+
+    def test_short_words_and_acronyms_checked(self):
+        labels = {"E1": "The model improved accuracy."}
+        self.assertTrue(self._dropped("SVM improved accuracy [E1].", labels))
+        self.assertNotIn("fly", verify_answer("The model improved accuracy [E1].\nIt can fly.", labels, 1)[0])
+
+    def test_doi_needs_a_left_boundary(self):
+        fields, _, _ = verify_extraction({"DOI": "10.1234/test"}, [(1, "Paper\ndoi 110.1234/test")])
+        self.assertEqual(fields["DOI"], "")
+
+    def test_true_sentences_kept(self):
+        self.assertFalse(self._dropped("The treatment reduced mortality [E1].",
+                                       {"E1": "The treatment reduced mortality but did not change readmissions."}))
+        self.assertTrue(supported("The classifier reached 90% accuracy.",
+                                  ["The classifier reached an overall accuracy of 90%. The baseline classifier reached 80% accuracy."]))
+        self.assertTrue(supported("İzmir provided the validation dataset.", ["İzmir provided the validation dataset."]))
+        self.assertTrue(supported("The results were significantly better [E1].",
+                                  ["The results were better, a difference of high significance."]))

@@ -23,7 +23,7 @@ METADATA_FIELDS = ("Title", "Authors", "Year", "Journal", "Volume", "Issue", "Pa
 MAX_CLAIMS = 5
 
 _WORD = re.compile(r"[^\W_]+(?:['-][^\W_]+)*", re.UNICODE)
-_NUMBER = re.compile(r"(?<![\w.])-?(?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?|\.\d+)")
+_NUMBER = re.compile(r"(?<![\w.])-?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)")
 _NEGATIONS = {
     "not", "no", "never", "without", "none", "neither", "nor", "cannot",
     "can't", "didn't", "doesn't", "don't", "isn't", "wasn't", "weren't",
@@ -61,7 +61,8 @@ def normalise(text: str) -> str:
         "“": '"', "”": '"', "„": '"', "‟": '"',
         "‐": "-", "‑": "-", "‒": "-", "–": "-", "—": "-", "−": "-",
     }))
-    return re.sub(r"\s+", " ", text.casefold()).strip()
+    text = "".join(c for c in text.casefold() if unicodedata.category(c) != "Mn")
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def _word_count(text: str) -> int:
@@ -108,9 +109,18 @@ def _span_words_ok(quote: str, span: str) -> bool:
     for word in _WORD.findall(quote):
         if len(word) < 4 or word in span_words:
             continue
-        if not any(fuzz.ratio(word, other) >= 85 for other in span_words):
+        if not any(
+            fuzz.ratio(word, other) >= 85 and not _opposite_by_prefix(word, other)
+            for other in span_words
+        ):
             return False
     return True
+
+
+def _opposite_by_prefix(a: str, b: str) -> bool:
+    """'effective'/'ineffective', 'significant'/'insignificant' and the like."""
+    short, long = sorted((a, b), key=len)
+    return any(long == prefix + short for prefix in ("in", "un", "non", "non-", "im", "ir", "il", "dis"))
 
 
 def _canon_number(token: str) -> str:
@@ -211,7 +221,18 @@ def _strong_ok(statement: str, source_text: str) -> bool:
     strong = set(_WORD.findall(normalise(statement))) & _STRONG
     if not strong:
         return True
-    return strong <= set(_WORD.findall(normalise(source_text)))
+    source_words = set(_WORD.findall(normalise(source_text)))
+    # "significant" may stand for the paper's "significance"
+    return all(
+        w in source_words or (len(w) >= 8 and any(o.startswith(w[:8]) for o in source_words))
+        for w in strong
+    )
+
+
+def _makes_claim(text: str) -> bool:
+    """Negation, direction or superlative words: the text asserts something."""
+    words = set(_WORD.findall(normalise(text)))
+    return has_negation(text) or bool(words & (_UP | _DOWN | _STRONG))
 
 
 # Capitalised words that start sentences without being names.
@@ -256,6 +277,9 @@ def _name_like_tokens(statement: str) -> set[str]:
         if any(c.isalpha() for c in token) and any(c.isdigit() for c in token):
             names.add(normalise(token))
             continue
+        if len(token) >= 2 and token.isalpha() and token.isupper():
+            names.add(normalise(token))  # SVM, CNN, BERT
+            continue
         if len(token) < 2 or token.lower() in _STOPWORDS:
             continue
         if index == 0:
@@ -286,26 +310,46 @@ def _root_in(word: str, source_words: set[str]) -> bool:
 
 
 _BINDING_TOKEN = re.compile(
-    r"\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?|\.\d+|[^\W_]+(?:['-][^\W_]+)*"
+    r"(?<![\w.])-?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)"
+    r"|[^\W_]+(?:['-][^\W_]+)*"
 )
+_IS_NUMBER = re.compile(r"-?\.?\d")
+_CLAUSE_BREAK = re.compile(
+    r"[.;:!?](?=\s|$)|,\s|\s(?:while|whereas|but|and|or|versus|vs\.?|compared (?:with|to)|than)\s"
+)
+_SHORT_STOP = {
+    "the", "and", "was", "are", "for", "but", "not", "has", "had", "its",
+    "our", "all", "any", "can", "may", "per", "via", "use", "used", "one",
+    "two", "new", "set", "who", "how", "why", "did", "got", "yet", "nor",
+}
+
+
+def _clauses(text: str) -> list[str]:
+    protected = re.sub(r"(?<=\d)\.(?=\d)", "\x00", text)
+    return [c.replace("\x00", ".") for c in _CLAUSE_BREAK.split(protected) if c.strip()]
+
+
+def _anchor_words(token: str) -> set[str]:
+    if len(token) == 3 and token.isalpha() and token not in _SHORT_STOP:
+        return {token}  # cnn, svm
+    return content_words(token)
 
 
 def _anchors_by_number(text: str) -> dict[str, set[str]]:
-    """{number -> content words in the 3 words before it}: 'the model
-    reached 95.1' binds 'model' to 95.1."""
+    """{number -> words before it in its clause}: 'the model reached 95.1'
+    binds 'model' to 95.1."""
     anchors: dict[str, set[str]] = {}
     real = numbers_in(text)  # "beta_1" or "x2" are not results
-    tokens = _BINDING_TOKEN.findall(_strip_cite_noise(_MATH.sub(" ", str(text))))
-    for index, token in enumerate(tokens):
-        if not token[0].isdigit() and not (token[0] == "." and token[1:2].isdigit()):
-            continue
-        if _canon_number(token) not in real:
-            continue
-        words = set()
-        for prev in tokens[max(0, index - 3):index]:
-            if not prev[0].isdigit():
-                words |= content_words(prev)
-        anchors.setdefault(_canon_number(token), set()).update(words)
+    for clause in _clauses(_strip_cite_noise(_MATH.sub(" ", str(text)))):
+        words: set[str] = set()  # words since the clause start or last number
+        for token in _BINDING_TOKEN.findall(clause):
+            if not _IS_NUMBER.match(token):
+                words |= _anchor_words(token)
+                continue
+            number = _canon_number(token)
+            if number in real:
+                anchors.setdefault(number, set()).update(words)
+            words = set()
     return anchors
 
 
@@ -356,8 +400,16 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
 
 
 def _closest_sentence(words: set, source_text: str) -> str | None:
+    """The source clause sharing most words with the statement: 'reduced
+    mortality but did not change readmissions' is two clauses."""
     best, best_score = None, 0
-    for sentence in _split_sentences(re.sub(r"\s+", " ", source_text)):
+    clauses = [
+        part.strip()
+        for sentence in _split_sentences(re.sub(r"\s+", " ", source_text))
+        for part in re.split(r",?\s(?:while|whereas|but)\s|;\s", sentence)
+        if part.strip()
+    ]
+    for sentence in clauses:
         score = len(words & content_words(sentence))
         if score > best_score:
             best, best_score = sentence, score
@@ -428,7 +480,9 @@ def _on_citation_line(value: str, lines: list[str], journal: str) -> bool:
 
 
 def _metadata(raw: dict, page_texts: list[tuple[int, str]]) -> dict:
-    head = normalise(" ".join(t for _, t in page_texts[:2]))
+    head_raw = " \n".join(str(t) for _, t in page_texts[:2])
+    head_raw = re.split(r"\n\s*(?:references|bibliography)\s*\n", head_raw, maxsplit=1, flags=re.I)[0]
+    head = normalise(head_raw)
     out = {}
     title = _as_text(raw.get("Title"))
     out["Title"] = title if title != "unknown" and head and fuzz.partial_ratio(normalise(title), head) >= 90 else "unknown"
@@ -460,7 +514,7 @@ def _metadata(raw: dict, page_texts: list[tuple[int, str]]) -> dict:
     # Only the paper's own header counts: a DOI printed in its reference
     # list belongs to another paper.
     doi_ok = bool(doi_chars) and re.search(
-        r"\s?".join(re.escape(c) for c in doi_chars) + r"(?![\w/-]|\.\w)", head
+        r"(?<![\w.])" + r"\s?".join(re.escape(c) for c in doi_chars) + r"(?![\w/-]|\.\w)", head
     )
     out["DOI"] = doi if doi_ok else ""
     return out
@@ -486,6 +540,18 @@ def _subject_in_quote(claim: str, quote: str) -> bool:
         return True
     quote_words = content_words(quote)
     return any(word in quote_words for word in claim_words[:2])
+
+
+def _negated_by_context(claim: str, quote: str, page_texts, page) -> bool:
+    """'X improved Y' quoted out of 'The authors did not find that X
+    improved Y': the words before the quote in its sentence negate it."""
+    text = normalise(dict(page_texts).get(page, ""))
+    at = text.find(normalise(quote))
+    if at <= 0:
+        return False
+    before = re.split(r"[.!?]\s", text[:at])[-1]
+    before = " ".join(before.split()[-12:])
+    return has_negation(before) and has_negation(claim) == has_negation(quote)
 
 
 def verify_extraction(raw: dict, page_texts: list[tuple[int, str]], trusted: dict | None = None) -> tuple[dict, dict, dict]:
@@ -518,7 +584,7 @@ def verify_extraction(raw: dict, page_texts: list[tuple[int, str]], trusted: dic
                 or not supported(claim, [quote], min_overlap=0.5)
                 # numbers in the same order as the quote: no swapped values
                 or not _is_subsequence(numbers_list(claim), numbers_list(quote))
-                or has_negation(claim) != has_negation(quote)
+                or _negated_by_context(claim, quote, page_texts, found)
                 # the claim's subject must be the quote's subject
                 or not _subject_in_quote(claim, quote)
             ):
@@ -596,8 +662,11 @@ def _statement_ok(statement: str, label_texts: dict) -> bool:
 def _needs_check(sentence: str) -> bool:
     """Anything with a content word or a number must be proven. Short
     connective fragments ('In short:') are dropped rather than shown."""
-    plain = _LABEL_GROUP.sub(" ", sentence)
-    return bool(content_words(plain)) or bool(numbers_in(plain))
+    plain = _LABEL_GROUP.sub(" ", sentence).strip()
+    if content_words(plain) or numbers_in(plain):
+        return True
+    # "It can fly." is a claim made of short words; "In short:" is not.
+    return not (plain.endswith(":") and _word_count(plain) <= 4)
 
 
 def _structure_ok(line: str, all_numbers: set) -> bool:
@@ -633,7 +702,7 @@ def verify_answer(answer: str, label_texts: dict[str, str], paper_count: int) ->
             # Short titles ("## Methods") are structure; a heading that says
             # something ("## Adam outperforms all optimizers") must be proven.
             if _structure_ok(stripped, all_numbers) and (
-                len(content_words(heading_plain)) < 3
+                (len(content_words(heading_plain)) < 3 and not _makes_claim(heading_plain))
                 or supported(heading_plain, [combined_sources])
             ):
                 heading_indices.append(len(output))
@@ -650,7 +719,7 @@ def verify_answer(answer: str, label_texts: dict[str, str], paper_count: int) ->
             )
             if separator:
                 output.append(line)
-            elif not table_header_seen and next_is_separator:
+            elif not table_header_seen and next_is_separator and not _makes_claim(stripped):
                 table_header_seen = True  # a real header row, above a separator
                 if _structure_ok(stripped, all_numbers):
                     output.append(line)
@@ -664,7 +733,12 @@ def verify_answer(answer: str, label_texts: dict[str, str], paper_count: int) ->
             continue
         table_header_seen = False
         bold_label = re.fullmatch(r"\*\*([^*\n.!?]+)\*\*(:?)", stripped)
-        if "$$" in stripped or (bold_label and len(content_words(bold_label.group(1))) < 2):
+        maths_only = re.fullmatch(r"\$\$.*\$\$", stripped)
+        if maths_only or (
+            bold_label
+            and len(content_words(bold_label.group(1))) < 2
+            and not _makes_claim(bold_label.group(1))
+        ):
             if _structure_ok(stripped, all_numbers):
                 output.append(line)
             else:
