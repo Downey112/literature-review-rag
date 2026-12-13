@@ -93,8 +93,24 @@ def find_quote(quote: str, page_texts: list[tuple[int, str]], hint_page: int | N
             # the matched span must have the quote's numbers and negation.
             span = text[max(0, match.dest_start - 3):match.dest_end + 3]
             if numbers_in(quote_norm) <= numbers_in(span) and has_negation(quote_norm) == has_negation(span):
-                return page
+                # ... and every long word of the quote must be in the span,
+                # allowing only small OCR-like differences, so "increased"
+                # cannot pass for "decreased".
+                if _span_words_ok(quote_norm, span):
+                    return page
     return None
+
+
+def _span_words_ok(quote: str, span: str) -> bool:
+    """Every word of the quote (4+ letters) is in the span, or nearly: a
+    fuzzy match good enough for an OCR typo but not a different word."""
+    span_words = _WORD.findall(span)
+    for word in _WORD.findall(quote):
+        if len(word) < 4 or word in span_words:
+            continue
+        if not any(fuzz.ratio(word, other) >= 85 for other in span_words):
+            return False
+    return True
 
 
 def _canon_number(token: str) -> str:
@@ -109,13 +125,17 @@ def _canon_number(token: str) -> str:
     return sign + token
 
 
+def _strip_cite_noise(text: str) -> str:
+    """Normalised text without page cites, citation labels and paper numbers."""
+    text = normalise(str(text))
+    text = _PAGE_CITE.sub(" ", text)
+    return _PAPER_NO.sub(" ", _BRACKET_CITE.sub(" ", text.replace("no.", "No.")))
+
+
 def numbers_list(text: str) -> list[str]:
     """Numbers in order ('0.84' -> '.84', '1,234' -> '1234', '-0.5' -> '-.5'),
     ignoring page cites, citation labels and paper numbers."""
-    text = normalise(str(text))
-    text = _PAGE_CITE.sub(" ", text)
-    text = _PAPER_NO.sub(" ", _BRACKET_CITE.sub(" ", text.replace("no.", "No.")))
-    return [_canon_number(m.group(0)) for m in _NUMBER.finditer(text)]
+    return [_canon_number(m.group(0)) for m in _NUMBER.finditer(_strip_cite_noise(text))]
 
 
 def numbers_in(text: str) -> set[str]:
@@ -144,11 +164,173 @@ def content_words(text: str) -> set[str]:
     return words
 
 
+def _forms(*stems: str) -> set[str]:
+    out = set()
+    for stem in stems:
+        base = stem[:-1] if stem.endswith("e") else stem
+        out |= {stem, stem + "s", base + "ed", base + "ing"}
+    return out
+
+
+_UP = _forms(
+    "increase", "improve", "raise", "boost", "enhance", "gain", "rise",
+    "outperform", "strengthen", "grow", "exceed", "speed",
+) | {"higher", "better", "larger", "greater", "faster", "stronger",
+     "rose", "risen", "grew", "grown", "positive", "positively"}
+_UP.discard("boosting")  # "gradient boosting" is a method, not a direction
+_DOWN = _forms(
+    "decrease", "reduce", "lower", "worsen", "decline", "drop", "fall",
+    "underperform", "weaken", "shrink", "hurt", "harm", "degrade", "impair",
+    "slow", "lose",
+) | {"worse", "smaller", "fewer", "slower", "weaker", "loss",
+     "losses", "fell", "fallen", "lost", "negative", "negatively"}
+
+
+def _direction_ok(statement: str, source: str) -> bool:
+    """'higher' in the claim must not ride on 'lower' in the paper."""
+    words = set(_WORD.findall(normalise(statement)))
+    source_words = set(_WORD.findall(normalise(source)))
+    if words & _UP and source_words & _DOWN and not source_words & _UP:
+        return False
+    if words & _DOWN and source_words & _UP and not source_words & _DOWN:
+        return False
+    return True
+
+
+_STRONG = {
+    "all", "always", "any", "best", "dominant", "every", "first", "least",
+    "most", "never", "novel", "only", "optimal", "significant",
+    "significantly", "sole", "state-of-the-art", "superior", "inferior",
+    "unique", "worst", "outperform", "outperforms", "outperformed",
+}
+
+
+def _strong_ok(statement: str, source_text: str) -> bool:
+    """Superlatives and absolutes must be printed in the source, not
+    added by the model ('the best' cannot ride on 'efficient')."""
+    strong = set(_WORD.findall(normalise(statement))) & _STRONG
+    if not strong:
+        return True
+    return strong <= set(_WORD.findall(normalise(source_text)))
+
+
+# Capitalised words that start sentences without being names.
+_SENTENCE_OPENERS = {
+    "the", "we", "it", "they", "this", "these", "those", "our", "their",
+    "its", "his", "her", "in", "on", "for", "with", "as", "a", "an",
+    "at", "by", "to", "from", "of", "and", "but", "or", "nor", "so",
+    "yet", "both", "each", "some", "many", "most", "all", "one", "two",
+    "three", "four", "five", "first", "second", "third", "next", "then",
+    "now", "here", "there", "when", "while", "after", "before", "during",
+    "although", "though", "because", "since", "if", "unless", "until",
+    "however", "moreover", "furthermore", "additionally", "overall",
+    "finally", "also", "thus", "therefore", "hence", "similarly",
+    "instead", "notably", "importantly", "interestingly", "surprisingly",
+    "critically", "consequently", "meanwhile", "nonetheless",
+    "nevertheless", "other", "another", "such", "no", "not", "only",
+    "even", "still", "again", "further", "once", "up", "down", "over",
+    "under", "between", "among", "through", "against", "about", "into",
+    "above", "below", "off", "out", "why", "how", "what", "which", "who",
+    "whose", "based", "compared", "using", "considering", "regarding",
+    "given", "taken", "note", "methodology", "methods", "results",
+    "limitations", "research", "gap", "findings", "conclusion",
+    "conclusions", "answer", "summary", "overview", "background",
+    "details", "similarities", "differences", "comparison",
+    "introduction", "discussion",
+}
+
+_LEADING_MARKUP = re.compile(
+    r"^\s*(?:#{1,6}\s*|\*\*[^*\n.!?]+\*\*:?\s*|[-*+]\s+|\d+\.\s+|\|\s*)+"
+)
+
+
+def _name_like_tokens(statement: str) -> set[str]:
+    """Names of methods, models, datasets or papers: capitalised words (a
+    sentence-initial one only when it is not an opener such as 'However'),
+    ALL-CAPS acronyms, and letter+digit mixes such as CIFAR-10 or GPT-4."""
+    text = _PAPER_NO.sub(" ", _BRACKET_CITE.sub(" ", statement))
+    text = _LEADING_MARKUP.sub("", text)
+    tokens = [m.group(0) for m in _WORD.finditer(text)]
+    names = set()
+    for index, token in enumerate(tokens):
+        if any(c.isalpha() for c in token) and any(c.isdigit() for c in token):
+            names.add(normalise(token))
+            continue
+        if len(token) < 2 or token.lower() in _STOPWORDS:
+            continue
+        if index == 0:
+            if token[0].isupper() and len(token) >= 4 and token.lower() not in _SENTENCE_OPENERS:
+                names.add(normalise(token))
+        elif token[0].isupper():
+            names.add(normalise(token))
+    return names
+
+
+def _names_ok(statement: str, source_text: str) -> bool:
+    """Every name-like token must be printed in the cited material, so
+    'Adam' cannot ride on a paper about dropout."""
+    names = _name_like_tokens(statement)
+    if not names:
+        return True
+    source_words = set(_WORD.findall(normalise(source_text)))
+    return all(name in source_words or _root_in(name, source_words) for name in names)
+
+
+def _root_in(word: str, source_words: set[str]) -> bool:
+    """'Training' may stand for the paper's 'train', 'Learning' for 'learn';
+    'Adam' still needs 'adam'. Only plain words, roots of 4+ letters."""
+    if not word.isalpha():
+        return False
+    root = re.sub(r"(?:ing|ed|es|s|ion|ions)$", "", word)
+    return len(root) >= 4 and root != word and any(w.startswith(root) for w in source_words)
+
+
+_BINDING_TOKEN = re.compile(
+    r"\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?|\.\d+|[^\W_]+(?:['-][^\W_]+)*"
+)
+
+
+def _anchors_by_number(text: str) -> dict[str, set[str]]:
+    """{number -> content words in the 3 words before it}: 'the model
+    reached 95.1' binds 'model' to 95.1."""
+    anchors: dict[str, set[str]] = {}
+    real = numbers_in(text)  # "beta_1" or "x2" are not results
+    tokens = _BINDING_TOKEN.findall(_strip_cite_noise(_MATH.sub(" ", str(text))))
+    for index, token in enumerate(tokens):
+        if not token[0].isdigit() and not (token[0] == "." and token[1:2].isdigit()):
+            continue
+        if _canon_number(token) not in real:
+            continue
+        words = set()
+        for prev in tokens[max(0, index - 3):index]:
+            if not prev[0].isdigit():
+                words |= content_words(prev)
+        anchors.setdefault(_canon_number(token), set()).update(words)
+    return anchors
+
+
+def _numbers_bound(statement: str, source_text: str) -> bool:
+    """False when a word the claim ties to a number is tied to a different
+    number (and not to that one) in the source: 'the model reached 80.2'
+    cannot ride on 'the model reached 95.1'."""
+    source = _anchors_by_number(source_text)
+    for number, anchors in _anchors_by_number(statement).items():
+        near = source.get(number, set())
+        for anchor in anchors:
+            if anchor not in near and any(
+                anchor in words for other, words in source.items() if other != number
+            ):
+                return False
+    return True
+
+
 def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> bool:
     """True only if the sources contain the statement's numbers, quoted
     phrases and most of its content words."""
     source_text = " ".join(str(s) for s in sources)
     if not numbers_in(statement) <= numbers_in(source_text):
+        return False
+    if not _numbers_bound(statement, source_text):
         return False
     source_norm = normalise(source_text)
     for match in _DOUBLE_QUOTE.finditer(statement):
@@ -163,7 +345,14 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
     # "did not reduce" must not become "reduced": the closest source
     # sentence must agree on negation.
     best = _closest_sentence(words, source_text)
-    return best is None or has_negation(statement) == has_negation(best)
+    if best is not None and (
+        has_negation(statement) != has_negation(best)
+        or not _direction_ok(statement, best)
+    ):
+        return False
+    # Superlatives ("best", "all") and names ("Adam", "CIFAR-10") must be
+    # the paper's words, not the model's.
+    return _strong_ok(statement, source_text) and _names_ok(statement, source_text)
 
 
 def _closest_sentence(words: set, source_text: str) -> str | None:
@@ -240,7 +429,6 @@ def _on_citation_line(value: str, lines: list[str], journal: str) -> bool:
 
 def _metadata(raw: dict, page_texts: list[tuple[int, str]]) -> dict:
     head = normalise(" ".join(t for _, t in page_texts[:2]))
-    whole = normalise(" ".join(t for _, t in page_texts))
     out = {}
     title = _as_text(raw.get("Title"))
     out["Title"] = title if title != "unknown" and head and fuzz.partial_ratio(normalise(title), head) >= 90 else "unknown"
@@ -269,11 +457,35 @@ def _metadata(raw: dict, page_texts: list[tuple[int, str]]) -> dict:
     doi = _as_text(raw.get("DOI"), "")
     doi_chars = normalise(doi).replace(" ", "")
     # Spaces/line breaks may split a printed DOI; a longer DOI must not match.
+    # Only the paper's own header counts: a DOI printed in its reference
+    # list belongs to another paper.
     doi_ok = bool(doi_chars) and re.search(
-        r"\s?".join(re.escape(c) for c in doi_chars) + r"(?![\w/-]|\.\w)", whole
+        r"\s?".join(re.escape(c) for c in doi_chars) + r"(?![\w/-]|\.\w)", head
     )
     out["DOI"] = doi if doi_ok else ""
     return out
+
+
+def _content_words_in_order(text: str) -> list[str]:
+    words = []
+    for match in _WORD.finditer(normalise(_MATH.sub(" ", str(text)))):
+        word = match.group(0)
+        if len(word) < 4 or word in _STOPWORDS:
+            continue
+        if word.endswith("s") and len(word) > 4:
+            word = word[:-1]
+        words.append(word)
+    return words
+
+
+def _subject_in_quote(claim: str, quote: str) -> bool:
+    """One of the claim's first two content words (its subject) must be in
+    the quote, so 'batch normalisation' cannot replace 'dropout'."""
+    claim_words = _content_words_in_order(claim)
+    if not claim_words:
+        return True
+    quote_words = content_words(quote)
+    return any(word in quote_words for word in claim_words[:2])
 
 
 def verify_extraction(raw: dict, page_texts: list[tuple[int, str]], trusted: dict | None = None) -> tuple[dict, dict, dict]:
@@ -307,6 +519,8 @@ def verify_extraction(raw: dict, page_texts: list[tuple[int, str]], trusted: dic
                 # numbers in the same order as the quote: no swapped values
                 or not _is_subsequence(numbers_list(claim), numbers_list(quote))
                 or has_negation(claim) != has_negation(quote)
+                # the claim's subject must be the quote's subject
+                or not _subject_in_quote(claim, quote)
             ):
                 dropped += 1
                 continue
@@ -366,15 +580,24 @@ def _statement_ok(statement: str, label_texts: dict) -> bool:
     known = [label for label in dict.fromkeys(labels) if label in label_texts]
     if not known:
         return False
+    sources = [label_texts[label] for label in known]
     plain = _LABEL_GROUP.sub(" ", statement)
-    return supported(plain, [label_texts[label] for label in known])
+    if not supported(plain, sources):
+        return False
+    # With several labels, the statement's numbers must appear in the
+    # sources in the order the labels are cited: 80/90 can't swap papers.
+    if len(known) > 1 and not _is_subsequence(
+        numbers_list(plain), numbers_list(" ".join(sources))
+    ):
+        return False
+    return True
 
 
 def _needs_check(sentence: str) -> bool:
-    """Anything with two content words or a number must be proven; only
-    fillers such as 'In short:' pass unchecked."""
+    """Anything with a content word or a number must be proven. Short
+    connective fragments ('In short:') are dropped rather than shown."""
     plain = _LABEL_GROUP.sub(" ", sentence)
-    return len(content_words(plain)) >= 2 or bool(numbers_in(plain))
+    return bool(content_words(plain)) or bool(numbers_in(plain))
 
 
 def _structure_ok(line: str, all_numbers: set) -> bool:
@@ -393,10 +616,12 @@ def verify_answer(answer: str, label_texts: dict[str, str], paper_count: int) ->
     output, removed, survived = [], 0, False
     heading_indices = []
     table_header_seen = False
-    all_numbers = numbers_in(" ".join(label_texts.values()))
+    combined_sources = " ".join(label_texts.values())
+    all_numbers = numbers_in(combined_sources)
     # Readable cites like [No. 2, p. 999] come only from the app, never the LLM.
     answer = _READABLE_CITE.sub("", answer)
-    for line in answer.splitlines():
+    lines = answer.splitlines()
+    for index, line in enumerate(lines):
         line = _labels_before_stop(line)
         stripped = line.strip()
         if not stripped:
@@ -404,15 +629,29 @@ def verify_answer(answer: str, label_texts: dict[str, str], paper_count: int) ->
             output.append(line)
             continue
         if stripped.startswith("#"):
-            if _structure_ok(stripped, all_numbers):
+            heading_plain = _LABEL_GROUP.sub(" ", stripped.lstrip("#").strip())
+            # Short titles ("## Methods") are structure; a heading that says
+            # something ("## Adam outperforms all optimizers") must be proven.
+            if _structure_ok(stripped, all_numbers) and (
+                len(content_words(heading_plain)) < 3
+                or supported(heading_plain, [combined_sources])
+            ):
                 heading_indices.append(len(output))
                 output.append(line)
             else:
                 removed += 1
             continue
         if stripped.startswith("|"):
-            if re.fullmatch(r"\|?[\s:|-]+\|?", stripped) or not table_header_seen:
-                table_header_seen = True  # header row or separator
+            separator = bool(re.fullmatch(r"\|?[\s:|-]+\|?", stripped))
+            following = lines[index + 1].strip() if index + 1 < len(lines) else ""
+            next_is_separator = bool(
+                following.startswith("|")
+                and re.fullmatch(r"\|?[\s:|-]+\|?", following)
+            )
+            if separator:
+                output.append(line)
+            elif not table_header_seen and next_is_separator:
+                table_header_seen = True  # a real header row, above a separator
                 if _structure_ok(stripped, all_numbers):
                     output.append(line)
                 else:
@@ -424,7 +663,8 @@ def verify_answer(answer: str, label_texts: dict[str, str], paper_count: int) ->
                 removed += 1
             continue
         table_header_seen = False
-        if "$$" in stripped or re.fullmatch(r"\*\*[^*\n.!?]+\*\*:?", stripped):
+        bold_label = re.fullmatch(r"\*\*([^*\n.!?]+)\*\*(:?)", stripped)
+        if "$$" in stripped or (bold_label and len(content_words(bold_label.group(1))) < 2):
             if _structure_ok(stripped, all_numbers):
                 output.append(line)
             else:

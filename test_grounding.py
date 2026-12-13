@@ -336,3 +336,149 @@ class CitationLineTests(unittest.TestCase):
         sonune = "Publication Issue :\nVolume 11, Issue 2\nPage Number :\n28-31\nThe project begins with data."
         fields, _, _ = verify_extraction({"Volume": "11", "Issue": "2", "Pages": "28-31"}, [(1, sonune)])
         self.assertEqual((fields["Volume"], fields["Issue"], fields["Pages"]), ("11", "2", "28-31"))
+
+
+class LeakFixTests(unittest.TestCase):
+    """2026-12-14 audit: each case passed wrongly before its fix."""
+
+    E80_90 = {
+        "E1": "Group A achieved 80% accuracy on the first benchmark dataset.",
+        "E2": "Group B achieved 90% accuracy on the second benchmark dataset.",
+    }
+    GOOD = {"E1": "The model improves classification accuracy across the tested datasets by 91.66%."}
+    GOOD_LINE = "The model improves classification accuracy across the tested datasets [E1]."
+
+    def test_numbers_not_swapped_between_labels(self):
+        clean, removed = verify_answer(
+            "Group A achieved 90% accuracy and group B achieved 80% accuracy [E1, E2].", self.E80_90, 2)
+        self.assertEqual(clean, NO_ANSWER)
+        self.assertEqual(removed, 1)
+
+    def test_numbers_in_cited_label_order_still_kept(self):
+        clean, removed = verify_answer(
+            "Group A achieved 80% accuracy and group B achieved 90% accuracy [E1, E2].", self.E80_90, 2)
+        self.assertEqual(removed, 0)
+        self.assertIn("group B achieved 90% accuracy", clean)
+
+    def test_direction_word_flip_rejected(self):
+        src = ["The accuracy was higher than expected in the final evaluation."]
+        self.assertFalse(supported("The accuracy was lower than expected in the final evaluation.", src))
+        self.assertTrue(supported("The accuracy was higher than expected.", src))
+
+    def test_fuzzy_quote_cannot_swap_a_direction_word(self):
+        page = ("Overall the proposed model reached an increased accuracy of 91.66% "
+                "on the held-out test set across all evaluated customer segments "
+                "and geographical regions studied during the trials.")
+        self.assertIsNone(find_quote(page.replace("increased", "decreased"), [(1, page)]))
+
+    def test_bold_claim_without_punctuation_is_checked(self):
+        clean, removed = verify_answer("**Zero patients died in the trial**:\n" + self.GOOD_LINE, self.GOOD, 1)
+        self.assertNotIn("patients", clean)
+        self.assertEqual(removed, 1)
+
+    def test_short_fabricated_sentence_dropped(self):
+        clean, removed = verify_answer(self.GOOD_LINE + " It was robust.", self.GOOD, 1)
+        self.assertNotIn("robust", clean)
+        self.assertEqual(removed, 1)
+
+    def test_fabricated_first_table_row_is_checked(self):
+        clean, removed = verify_answer(
+            "| The papers all cure cancer |\n| " + self.GOOD_LINE[:-1] + " |\n\n" + self.GOOD_LINE, self.GOOD, 1)
+        self.assertNotIn("cancer", clean)
+        self.assertEqual(removed, 1)
+
+    def test_doi_from_the_reference_list_rejected(self):
+        head = "Ada Smith\nJournal of Testing, Vol. 4, 2024\nAbstract. We study churn prediction here."
+        refs = "References\nJones (2019). Some other work entirely. https://doi.org/10.9999/other.2019.001"
+        fields, _, _ = verify_extraction(
+            {"Authors": "Ada Smith", "Year": "2024", "DOI": "10.9999/other.2019.001"},
+            [(1, head), (2, "Body text."), (3, refs)])
+        self.assertEqual(fields["DOI"], "")
+
+
+PROBE_E1 = (
+    "Dropout decreased test accuracy on CIFAR-10 in our experiments. "
+    "The model reached 95.1 percent while the baseline reached 80.2 percent."
+)
+PROBE_QUOTE = "We found that dropout decreased test accuracy on CIFAR-10 in all of our experiments."
+ADAM = "Adam is computationally efficient and has little memory requirements."
+
+
+class ProbeLeakTests(unittest.TestCase):
+    """Round 2 of the 2026-12-14 audit: probes that passed wrongly."""
+
+    def test_number_role_swap_chat(self):
+        clean, removed = verify_answer(
+            "The model reached 80.2 percent while the baseline reached 95.1 percent [E1].", {"E1": PROBE_E1}, 1)
+        self.assertEqual((clean, removed), (NO_ANSWER, 1))
+
+    def test_number_role_swap_matrix(self):
+        page = "The proposed model reached 95.1 percent while the baseline reached 80.2 percent on the held-out set."
+        raw = {"Results": [_claim(
+            "The baseline reached 95.1 percent while the proposed model reached 80.2 percent.", page, 1)]}
+        fields, _, removed = verify_extraction(raw, [(1, page)])
+        self.assertEqual(removed, {"Results": 1})
+        self.assertEqual(fields["Results"], NOT_VERIFIED)
+
+    def test_number_role_kept_when_honest(self):
+        clean, removed = verify_answer(
+            "The model reached 95.1 percent while the baseline reached 80.2 percent [E1].", {"E1": PROBE_E1}, 1)
+        self.assertEqual(removed, 0)
+        self.assertIn("95.1 percent", clean)
+
+    def test_added_superlative_chat(self):
+        clean, removed = verify_answer(
+            "Adam is the most computationally efficient optimizer with little memory requirements [E2].", {"E2": ADAM}, 1)
+        self.assertEqual((clean, removed), (NO_ANSWER, 1))
+
+    def test_added_superlative_matrix(self):
+        raw = {"Results": [_claim(
+            "Dropout was the best regulariser, raising accuracy on CIFAR-10 experiments.", PROBE_QUOTE, 1)]}
+        _, _, removed = verify_extraction(raw, [(1, PROBE_QUOTE)])
+        self.assertEqual(removed, {"Results": 1})
+
+    def test_source_superlative_kept(self):
+        labels = {"E2": "Adam is the best optimizer we tested and has little memory requirements."}
+        clean, removed = verify_answer(
+            "Adam is the best optimizer we tested with little memory requirements [E2].", labels, 1)
+        self.assertEqual(removed, 0)
+        self.assertIn("best", clean)
+
+    def test_wrong_subject_name_chat(self):
+        clean, removed = verify_answer("Adam decreased test accuracy on CIFAR-10 [E1].", {"E1": PROBE_E1}, 1)
+        self.assertEqual((clean, removed), (NO_ANSWER, 1))
+
+    def test_matrix_subject_swap_capitalised(self):
+        raw = {"Results": [_claim(
+            "Batch normalisation decreased test accuracy on CIFAR-10 in all experiments.", PROBE_QUOTE, 1)]}
+        _, _, removed = verify_extraction(raw, [(1, PROBE_QUOTE)])
+        self.assertEqual(removed, {"Results": 1})
+
+    def test_matrix_subject_swap_lowercase(self):
+        raw = {"Results": [_claim(
+            "batch normalisation decreased test accuracy on cifar-10 in all experiments.", PROBE_QUOTE, 1)]}
+        _, _, removed = verify_extraction(raw, [(1, PROBE_QUOTE)])
+        self.assertEqual(removed, {"Results": 1})
+
+    def test_heading_words_checked(self):
+        clean, removed = verify_answer(
+            "## Adam outperforms all optimizers\nAdam is computationally efficient [E2].", {"E2": ADAM}, 1)
+        self.assertNotIn("outperforms", clean)
+        self.assertIn("Adam is computationally efficient", clean)
+        self.assertEqual(removed, 1)
+
+    def test_bold_claim_words_checked(self):
+        labels = {"E1": "Dropout decreased test accuracy on CIFAR-10 in our experiments."}
+        clean, removed = verify_answer(
+            "**Dropout harms accuracy**\nDropout decreased test accuracy on CIFAR-10 [E1].", labels, 1)
+        self.assertNotIn("harms", clean)
+        self.assertIn("Dropout decreased test accuracy", clean)
+
+    def test_true_sentences_with_word_forms_kept(self):
+        labels = {"E1": "Our models require significantly less time to train. "
+                        "It takes less than a day to learn high quality word vectors from a 1.6 billion words data set."}
+        clean, removed = verify_answer(
+            "Training the models required significantly less time [E1]. "
+            "Learning high quality word vectors from a 1.6 billion words data set takes less than a day [E1].",
+            labels, 1)
+        self.assertEqual(removed, 0)
