@@ -82,13 +82,12 @@ Built with Streamlit, LangChain, FAISS, sentence-transformers
   similarities and differences, backed by retrieved passages; or draft a
   theme-by-theme literature-review outline. One LLM call each, only when
   you press the button; both download as Word (.docx).
-- **Password-protected PDF uploads** — set `UPLOAD_PASSWORD` to enable
-  uploads (up to 10 PDFs per browser session; nothing is saved). Without it,
-  uploads are turned off.
-- **Connect Mendeley** — after unlocking uploads, sign in with Mendeley,
+- **Open PDF uploads** — anyone can add PDFs, no password (up to 10 PDFs
+  per browser session, 20 MB each; nothing is saved).
+- **Connect Mendeley** — sign in with Mendeley,
   pick a folder and import papers that have a PDF attached (they share the
   10-PDF session limit). Title, authors, year and journal come from Mendeley.
-- **Connect Zotero** — after unlocking uploads, sign in with Zotero (or
+- **Connect Zotero** — sign in with Zotero (or
   paste your own read-only API key), pick a collection and import items whose
   PDF is stored in Zotero (shares the same limit).
 - **Study-room background** — a softened photo under a theme-coloured veil.
@@ -110,7 +109,6 @@ Set your LLM credentials in a `.env` file in the project root (git-ignored):
 LLM_API_KEY=your_key_here
 LLM_BASE_URL=https://api.ilmu.ai/v1
 LLM_MODEL=ilmu-glm-5.3
-UPLOAD_PASSWORD=choose_a_password
 ```
 
 Any OpenAI-compatible endpoint works; the defaults target the ILMU API.
@@ -130,8 +128,8 @@ MENDELEY_CLIENT_SECRET=your_client_secret
 MENDELEY_REDIRECT_URI=https://luqman-literature-review-rag.streamlit.app/
 ```
 
-The Mendeley section only appears when all three are set and uploads are
-unlocked. The sign-in lasts for the browser session only, and imported PDFs
+The Mendeley section only appears when all three are set.
+The sign-in lasts for the browser session only, and imported PDFs
 are not saved.
 
 ### Connect Zotero (optional)
@@ -161,7 +159,7 @@ paste their own key:
 
 1. Create a key at https://www.zotero.org/settings/keys/new with
    **Allow library access** ticked (read-only is enough).
-2. After unlocking uploads, paste it under **Connect Zotero**.
+2. Paste it under **Connect Zotero**.
 
 Keys are sent only to `api.zotero.org`: PDF downloads follow Zotero's redirect
 to its file storage without the key. Only PDFs stored in Zotero's own storage
