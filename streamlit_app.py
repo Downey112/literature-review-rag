@@ -6,7 +6,7 @@ The website: a Streamlit app for a literature review matrix + RAG chatbot.
 - Shows the literature matrix with a CSV download button and per-paper detail.
 - Answers questions from retrieved passages, with sources shown per answer.
   Maths in answers is written as LaTeX and rendered by Streamlit (KaTeX).
-- Accepts password-protected, session-only PDF uploads for matrix extraction
+- Accepts session-only PDF uploads (open to everyone) for matrix extraction
   and retrieval. The app starts empty.
 - Accepts PDFs from Mendeley collections after owner OAuth authorization.
 - Accepts PDFs from a Zotero library after the user signs in with Zotero or
@@ -20,7 +20,6 @@ Configuration (any of these, checked in order):
        LLM_API_KEY = "..."
        LLM_BASE_URL = "https://api.ilmu.ai/v1"
        LLM_MODEL = "ilmu-glm-5.3"
-       UPLOAD_PASSWORD = "choose_a_password"
        MENDELEY_CLIENT_ID = "..."
        MENDELEY_CLIENT_SECRET = "..."
        MENDELEY_REDIRECT_URI = "https://..."
@@ -115,8 +114,6 @@ DEFAULT_MODEL = "ilmu-glm-5.3"
 MAX_SESSION_PDFS = 10
 MAX_LIBRARY_PDF_BYTES = 20 * 1024 * 1024
 MAX_MENDELEY_PDF_BYTES = MAX_LIBRARY_PDF_BYTES
-MAX_PASSWORD_ATTEMPTS = 5
-UPLOAD_PASSWORD_INPUT_KEY = "_upload_password_input"
 
 MENDELEY_AUTHORIZE_URL = "https://api.mendeley.com/oauth/authorize"
 MENDELEY_TOKEN_URL = "https://api.mendeley.com/oauth/token"
@@ -169,7 +166,6 @@ def get_llm_config() -> dict:
         "api_key": pick("LLM_API_KEY"),
         "base_url": pick("LLM_BASE_URL", DEFAULT_BASE_URL),
         "model": pick("LLM_MODEL", DEFAULT_MODEL),
-        "upload_password": pick("UPLOAD_PASSWORD"),
         "mendeley_client_id": pick("MENDELEY_CLIENT_ID"),
         "mendeley_client_secret": pick("MENDELEY_CLIENT_SECRET"),
         "mendeley_redirect_uri": pick("MENDELEY_REDIRECT_URI"),
@@ -179,18 +175,6 @@ def get_llm_config() -> dict:
             pick("ZOTERO_REDIRECT_URI") or pick("MENDELEY_REDIRECT_URI")
         ),
     }
-
-
-def _handle_upload_unlock(expected_password: str):
-    """Form callback: check the password, keep only the unlocked flag."""
-    supplied = st.session_state.pop(UPLOAD_PASSWORD_INPUT_KEY, "") or ""
-    if hmac.compare_digest(
-        str(supplied).encode("utf-8"), str(expected_password).encode("utf-8")
-    ):
-        st.session_state.uploads_unlocked = True
-        st.session_state.upload_password_attempts = 0
-    else:
-        st.session_state.upload_password_attempts += 1
 
 
 def make_llm(cfg):
@@ -1790,8 +1774,7 @@ def _init_state():
         "removed_ids": set(),
         "session_store": None,
         "session_store_dirty": False,
-        "uploads_unlocked": False,
-        "upload_password_attempts": 0,
+        "uploads_unlocked": True,
         "mendeley_documents_cache": {},
         "mendeley_picker_epoch": 0,
         "zotero_picker_epoch": 0,
@@ -1988,49 +1971,15 @@ def _render_mendeley_controls(cfg):
 
 
 def _render_upload_controls(cfg):
-    upload_password = cfg["upload_password"]
-
-    if not upload_password:
-        st.caption("Uploads are turned off on this site.")
-        return
-
-    if not st.session_state.uploads_unlocked:
-        attempts = st.session_state.upload_password_attempts
-        if attempts >= MAX_PASSWORD_ATTEMPTS:
-            st.error("Too many wrong attempts. Reload the page to try again.")
-            return
-
-        with st.form("unlock_uploads"):
-            st.text_input(
-                "Upload password",
-                type="password",
-                key=UPLOAD_PASSWORD_INPUT_KEY,
-                help="Uploading PDFs is limited to people with the password.",
-            )
-            st.form_submit_button(
-                "Unlock uploads",
-                icon=":material/lock_open:",
-                on_click=_handle_upload_unlock,
-                args=(upload_password,),
-            )
-        if attempts:
-            st.error("Wrong password. Try again.")
-        return
-
-    upload_col, lock_col = st.columns([4, 1], vertical_alignment="bottom")
-    with upload_col:
-        uploaded_files = st.file_uploader(
-            "Add your own PDFs",
-            type=["pdf"],
-            accept_multiple_files=True,
-            help=f"Up to {MAX_SESSION_PDFS} PDFs per session, 20 MB each.",
-        )
-    with lock_col:
-        if st.button("Lock uploads", icon=":material/lock:", width="stretch"):
-            _clear_mendeley_session()
-            _clear_zotero_session()
-            st.session_state.uploads_unlocked = False
-            st.rerun()
+    # Uploads are open to everyone (no password). MAX_SESSION_PDFS and the
+    # 20 MB file limit still cap what one visitor can add.
+    st.session_state.uploads_unlocked = True
+    uploaded_files = st.file_uploader(
+        "Add your own PDFs",
+        type=["pdf"],
+        accept_multiple_files=True,
+        help=f"Up to {MAX_SESSION_PDFS} PDFs per session, 20 MB each.",
+    )
 
     privacy = "Files stay in this browser session and are not saved."
     if cfg["api_key"]:
@@ -2665,8 +2614,12 @@ BACKGROUND_CSS = """
         url("GRAIN"),
         url("app/static/study-room.jpg") center / cover no-repeat;
 }
+/* Keep Streamlit's own positioning (it pins this box to the window so
+   the sidebar and main area scroll on their own); only lift it above
+   the background photo. "position: relative" here made the sidebar grow
+   past the window with no way to scroll to its end. */
 [data-testid="stAppViewContainer"] {
-    position: relative; z-index: 1; background: transparent;
+    z-index: 1; background: transparent;
 }
 [data-testid="stHeader"] { background: transparent; }
 [data-testid="stMainBlockContainer"] {
@@ -2764,8 +2717,7 @@ def main():
 
         st.subheader("How it works")
         st.markdown(
-            "1. Unlock uploads with the password, then add PDFs or import "
-            "them from Mendeley or Zotero.\n"
+            "1. Add PDFs or import them from Mendeley or Zotero.\n"
             "2. The app extracts the matrix fields and indexes each paper's "
             "text. Fix any cell by hand.\n"
             "3. Ask a question; answers show their sources and page numbers.\n"
@@ -2828,13 +2780,7 @@ def _render_chat(cfg, df):
     retriever = _get_active_retriever()
     matrix_only = retriever is None and not df.empty and bool(cfg["api_key"])
     if retriever is None and not matrix_only:
-        if cfg["upload_password"]:
-            st.info(
-                "No papers yet. Unlock uploads above and add a PDF to start "
-                "asking questions."
-            )
-        else:
-            st.info("No papers yet. Uploads are turned off on this site.")
+        st.info("No papers yet. Add a PDF above to start asking questions.")
         return
 
     if matrix_only:
