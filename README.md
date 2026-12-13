@@ -129,7 +129,7 @@ MENDELEY_REDIRECT_URI=https://luqman-literature-review-rag.streamlit.app/
 ```
 
 The Mendeley section only appears when all three are set.
-unlocked. The sign-in lasts for the browser session only, and imported PDFs
+The sign-in lasts for the browser session only, and imported PDFs
 are not saved.
 
 ### Connect Zotero (optional)
