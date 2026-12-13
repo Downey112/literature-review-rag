@@ -60,12 +60,14 @@ import apa
 import build_matrix
 import checks
 import citations
+import grounding
 import ocr
 import saved_matrix
 
 # Streamlit Cloud reruns this file with new code after a deploy, but keeps the
 # old modules in memory, so names added to them raise ImportError. Reloading
 # them on every run keeps the files in step.
+importlib.reload(grounding)  # build_matrix imports it
 importlib.reload(build_matrix)
 importlib.reload(apa)
 importlib.reload(checks)
@@ -242,7 +244,12 @@ RAG_PROMPT = ChatPromptTemplate.from_messages(
             "excerpt, or [S2] for the summary of paper No. 2, at the end of the "
             "sentence, before the full stop. Use only these labels; never "
             "invent one.\n"
-            "5. Keep answers short and scannable: bold labels or #### headings "
+            "5. Every sentence must be supported by the excerpts or summaries "
+            "it cites, using their words and exact numbers. Code checks each "
+            "sentence against what it cites and deletes any it can't find "
+            "there. Never add background knowledge, opinions or your own "
+            "conclusions.\n"
+            "6. Keep answers short and scannable: bold labels or #### headings "
             "only (never #, ## or ###).\n\n"
             "Formatting: write every formula, variable and symbol in LaTeX. "
             "Use $...$ inline, e.g. $\\beta_1 = 0.9$ or $O(1/\\sqrt{{T}})$, and "
@@ -292,10 +299,14 @@ def answer_with_llm(
     summaries: str,
     source_to_no: dict | None = None,
     paper_count: int = 0,
+    summary_texts: dict | None = None,
 ):
     """RAG answer: matrix summaries plus passages spread across papers.
 
-    Returns (answer, docs, uncited_sentences, removed_citations). With no
+    Every sentence is then checked against the passages/summaries it cites
+    (grounding.verify_answer) and dropped if they don't support it.
+    Returns (answer, docs, uncited_sentences, removed_citations,
+    removed_unsupported). With no
     retriever (papers loaded from a saved matrix) it answers from the
     summaries only.
     """
@@ -337,9 +348,12 @@ def answer_with_llm(
     )
     answer = clean_text(response.content)
     if OFF_TOPIC_REPLY in answer:
-        return OFF_TOPIC_REPLY, [], 0, 0
+        return OFF_TOPIC_REPLY, [], 0, 0, 0
+    label_texts = {f"E{i}": p["text"] for i, p in enumerate(passages, start=1)}
+    label_texts.update(summary_texts or {})
+    answer, unsupported = grounding.verify_answer(answer, label_texts, paper_count)
     answer, uncited, removed = citations.resolve_citations(answer, id_map, paper_count)
-    return answer, docs, uncited, removed
+    return answer, docs, uncited, removed, unsupported
 
 
 def answer_retrieval_only(retriever, question: str):
@@ -426,6 +440,16 @@ def _render_message(message):
             st.caption(
                 f"Removed {removed_cites} citation(s) that didn't match any passage."
             )
+        _caption_unsupported(message.get("removed_unsupported", 0))
+
+
+def _caption_unsupported(count):
+    if count:
+        noun = "sentence" if count == 1 else "sentences"
+        st.caption(
+            f"Removed {count} {noun} that the cited papers don't support, so "
+            "only what the papers say is shown."
+        )
 
 
 def _format_year(value):
@@ -585,14 +609,22 @@ def _process_uploads(items, cfg):
                 if cfg["api_key"]:
                     # Page markers let the LLM cite pages; the plain text above
                     # stays for the checks and the heuristic title guess.
-                    extraction_text = paper_text_with_pages(
-                        [(d.metadata["page"] + 1, d.page_content) for d in page_docs]
-                    )
+                    page_texts = [
+                        (d.metadata["page"] + 1, d.page_content) for d in page_docs
+                    ]
+                    extraction_text = paper_text_with_pages(page_texts)
+                    # Every statement must quote the paper; quotes are
+                    # searched in page_texts and unproven ones are dropped.
                     fields = extract_fields_llm(
-                        make_llm(cfg), extraction_text, page_count=page_count
+                        make_llm(cfg),
+                        extraction_text,
+                        page_count=page_count,
+                        page_texts=page_texts,
                     )
                 else:
                     fields = extract_fields_heuristic(full_text)
+                evidence = fields.pop("_evidence", {})
+                removed_claims = fields.pop("_removed", {})
 
                 if looks_empty(fields):
                     status.update(
@@ -649,6 +681,8 @@ def _process_uploads(items, cfg):
                 _add_to_session_index(chunks)
                 st.session_state.uploaded_chunks.extend(chunks)
                 st.session_state.extra_rows.append(row)
+                st.session_state.matrix_evidence[name] = evidence
+                st.session_state.removed_claims[name] = removed_claims
                 st.session_state.file_ids_by_source[name] = file_id
                 status.update(label=f"Added {name}", state="complete")
             st.session_state.failed_uploads.pop(file_id, None)
@@ -1749,6 +1783,8 @@ def _init_state():
         "extra_rows": [],
         "uploaded_chunks": [],
         "matrix_edits": {},
+        "matrix_evidence": {},
+        "removed_claims": {},
         "matrix_editor_epoch": 0,
         "file_ids_by_source": {},
         "removed_ids": set(),
@@ -2117,8 +2153,10 @@ COMPARE_ASPECTS = ["Methodology", "Results", "Limitations", "Research Gap"]
 MAX_COMPARE_PAPERS = 8
 MAX_COMPARE_PASSAGES = 16
 GROUNDING_RULES = (
-    "Use ONLY the material below. Never use outside knowledge. Write "
-    "'not recorded' where the material doesn't say. Write maths in LaTeX "
+    "Use ONLY the material below. Never use outside knowledge. Use only "
+    "what the material says; if it doesn't say, leave it out. Code checks "
+    "every sentence against the labels it cites and deletes any it can't "
+    "find there. Write maths in LaTeX "
     "($...$). Use #### headings only (never #, ## or ###)."
 )
 COMPARE_PROMPT = ChatPromptTemplate.from_messages(
@@ -2127,12 +2165,11 @@ COMPARE_PROMPT = ChatPromptTemplate.from_messages(
             "system",
             "You compare research papers for a literature review. "
             + GROUNDING_RULES
-            + "\n\nReturn Markdown with no heading before the table: first "
-            "one table with a row per aspect "
-            "({aspects}) and a column per paper (use short paper titles as "
-            "column headers). Keep cells short and cite [file] or "
-            "[file, p. N] in each cell. Then '#### Similarities' and "
-            "'#### Differences' as bullet lists, each bullet citing [file].\n\n"
+            + "\n\nThe app already shows the comparison table. Return only "
+            "'#### Similarities' and '#### Differences' as bullet lists about "
+            "{aspects}; no table. End every sentence with the labels it uses: "
+            "[S2] for the matrix row of paper No. 2, [E1] for a supporting "
+            "passage. Use only these labels; never invent one.\n\n"
             "Matrix rows:\n{papers}\n\nSupporting passages:\n{passages}",
         ),
         ("human", "Compare these papers."),
@@ -2144,10 +2181,12 @@ OUTLINE_PROMPT = ChatPromptTemplate.from_messages(
             "system",
             "You help a student plan a literature review. " + GROUNDING_RULES
             + "\n\nReturn a draft OUTLINE in Markdown, not finished prose: 3-5 "
-            "themes as #### headings, each with 2-4 bullet points that cite "
-            "[file]. Group papers by what they share, not one paper per "
-            "theme. End with '#### Gaps to discuss', built from the "
-            "Limitations and Research Gap fields, each bullet citing [file].\n\n"
+            "themes as #### headings, each with 2-4 bullet points; end every "
+            "sentence with the labels of the papers it uses, e.g. [S1] or "
+            "[S2, S3]. Group papers by what they share, not one paper per "
+            "theme. End with '#### Gaps to discuss', built only from what the "
+            "authors state in the Limitations and Research Gap fields, each "
+            "bullet citing [S{{n}}].\n\n"
             "Matrix rows:\n{papers}",
         ),
         ("human", "Draft the outline."),
@@ -2165,11 +2204,65 @@ def _paper_blocks(df, sources, fields) -> str:
         paper = rows.iloc[0]
         title = _known_value(paper, "Title") or "untitled"
         year = _known_value(paper, "Year") or "year not recorded"
-        lines = [f"[{source}] {title} ({year})"]
+        number = paper.get("No.", "")
+        lines = [f"[S{number}] {title} ({year})"]
         for field in fields:
             lines.append(f"{field}: {_known_value(paper, field) or 'not recorded'}")
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
+
+
+def _summary_texts(df, sources=None) -> dict:
+    """{"S1": what paper 1's row says, ...} for checking [S1] citations:
+    title and year, the summary cells and the PDF quotes behind them.
+    With sources, only those papers can be cited."""
+    chosen = None if sources is None else {str(s) for s in sources}
+    evidence = st.session_state.get("matrix_evidence", {})
+    texts = {}
+    for number, (_, paper) in enumerate(df.iterrows(), start=1):
+        source = str(paper.get("Source_file", ""))
+        if chosen is not None and source not in chosen:
+            continue
+        parts = [f"{paper.get('Title', '')} ({paper.get('Year', '')})"]
+        parts += [
+            str(paper.get(field))
+            for field in SUMMARY_FIELDS
+            if paper.get(field) is not None and not pd.isna(paper.get(field))
+        ]
+        for items in evidence.get(source, {}).values():
+            parts += [str(item.get("quote", "")) for item in items]
+        texts[f"S{number}"] = "\n".join(parts)
+    return texts
+
+
+def _comparison_table(df, sources, aspects) -> str:
+    """The comparison table, built from the (verified) matrix cells, no LLM."""
+    papers = []
+    for source in sources:
+        rows = df.loc[df["Source_file"].astype(str) == source]
+        if not rows.empty:
+            papers.append(rows.iloc[0])
+
+    def cell(value) -> str:
+        text = "" if value is None or pd.isna(value) else str(value)
+        text = re.sub(r"\s+", " ", text).strip()
+        return text.replace("|", "\\|").replace("$", "\\$")
+
+    header = ["Aspect"]
+    for paper in papers:
+        title = _known_value(paper, "Title") or str(paper.get("Source_file", ""))
+        words = title.split()
+        short = " ".join(words[:6]) + ("..." if len(words) > 6 else "")
+        header.append(f"No. {paper.get('No.', '')} {short}")
+    lines = [
+        "| " + " | ".join(cell(h) for h in header) + " |",
+        "|" + "---|" * len(header),
+    ]
+    for aspect in aspects:
+        lines.append(
+            "| " + " | ".join([aspect] + [cell(p.get(aspect)) for p in papers]) + " |"
+        )
+    return "\n".join(lines)
 
 
 def _compare_passages(retriever, sources, aspects):
@@ -2286,6 +2379,7 @@ def _comparison_to_excel(markdown: str):
             notes_sheet["A1"].font = Font(bold=True)
             for row in notes_sheet.iter_rows(min_row=2):
                 row[0].alignment = Alignment(wrap_text=True, vertical="top")
+        _literal_cells(writer)
     return buffer.getvalue()
 
 
@@ -2392,6 +2486,7 @@ def _show_result(result, current_sources, file_name, label, excel_label=None):
     if set(result["papers"]) != set(current_sources):
         st.caption("Built from an earlier selection.")
     st.markdown(result["markdown"])
+    _caption_unsupported(result.get("removed_unsupported", 0))
     _render_evidence(result.get("evidence", []))
     excel = _comparison_to_excel(result["markdown"]) if excel_label else None
     docx_col, xl_col = st.columns(2) if excel else (st.container(), None)
@@ -2467,20 +2562,45 @@ def _render_compare(cfg, df):
             with st.spinner("Comparing the papers..."):
                 retriever = _get_active_retriever()
                 docs = _compare_passages(retriever, selected, aspects) if retriever else []
-                passages = "\n\n---\n\n".join(
-                    f"{_passage_label(d)}\n{d.page_content}" for d in docs
-                )
+                source_to_no = {
+                    str(source): number
+                    for number, source in enumerate(df["Source_file"], start=1)
+                }
+                passages = []
+                for doc in docs:
+                    source = _source_of(doc)
+                    raw_page = doc.metadata.get("page")
+                    try:
+                        page = int(raw_page) + 1 if raw_page is not None else None
+                    except (TypeError, ValueError):
+                        page = None
+                    passages.append({
+                        "source": source,
+                        "page": page,
+                        "paper_no": source_to_no.get(source),
+                        "text": doc.page_content,
+                    })
+                context, id_map = citations.build_context(passages)
                 response = (COMPARE_PROMPT | make_llm(cfg)).invoke(
                     {
                         "aspects": ", ".join(aspects),
                         "papers": _paper_blocks(df, selected, aspects),
-                        "passages": passages or "(none found)",
+                        "passages": context or "(none found)",
                     }
                 )
+                label_texts = _summary_texts(df, selected)
+                label_texts.update(
+                    {f"E{i}": p["text"] for i, p in enumerate(passages, start=1)}
+                )
+                notes, unsupported = grounding.verify_answer(
+                    clean_text(response.content), label_texts, len(df)
+                )
+                notes, _, _ = citations.resolve_citations(notes, id_map, len(df))
             st.session_state.compare_result = {
-                "markdown": clean_text(response.content),
+                "markdown": _comparison_table(df, selected, aspects) + "\n\n" + notes,
                 "evidence": _evidence_for_docs(docs),
                 "papers": list(selected),
+                "removed_unsupported": unsupported,
             }
         except Exception as exc:  # noqa: BLE001
             st.error(f"Could not compare the papers. Try again. Details: {exc}")
@@ -2491,9 +2611,14 @@ def _render_compare(cfg, df):
                 response = (OUTLINE_PROMPT | make_llm(cfg)).invoke(
                     {"papers": _paper_blocks(df, selected, FIELDS[1:])}
                 )
+                outline, unsupported = grounding.verify_answer(
+                    clean_text(response.content), _summary_texts(df, selected), len(df)
+                )
+                outline, _, _ = citations.resolve_citations(outline, {}, len(df))
             st.session_state.outline_result = {
-                "markdown": clean_text(response.content),
+                "markdown": outline,
                 "papers": list(selected),
+                "removed_unsupported": unsupported,
             }
         except Exception as exc:  # noqa: BLE001
             st.error(f"Could not draft the outline. Try again. Details: {exc}")
@@ -2750,7 +2875,7 @@ def _render_chat(cfg, df):
             st.markdown(question)
         with st.chat_message("assistant", avatar=ASSISTANT_AVATAR):
             try:
-                uncited = removed_cites = 0
+                uncited = removed_cites = unsupported = 0
                 with st.spinner("Searching the papers..."):
                     if cfg["api_key"]:
                         source_to_no = {
@@ -2759,7 +2884,9 @@ def _render_chat(cfg, df):
                                 df.get("Source_file", pd.Series(dtype=str)), start=1
                             )
                         }
-                        answer, docs, uncited, removed_cites = answer_with_llm(
+                        (
+                            answer, docs, uncited, removed_cites, unsupported
+                        ) = answer_with_llm(
                             cfg,
                             retriever,
                             question,
@@ -2767,6 +2894,7 @@ def _render_chat(cfg, df):
                             _paper_summaries(df),
                             source_to_no,
                             len(df),
+                            summary_texts=_summary_texts(df),
                         )
                     else:
                         answer, docs = answer_retrieval_only(retriever, question)
@@ -2777,6 +2905,7 @@ def _render_chat(cfg, df):
                     "evidence": _evidence_for_docs(docs),
                     "uncited": uncited,
                     "removed_cites": removed_cites,
+                    "removed_unsupported": unsupported,
                 }
             except Exception as exc:  # noqa: BLE001
                 reply = {
@@ -2874,8 +3003,37 @@ EXCEL_WIDTHS = {
 }
 
 
-def _matrix_to_excel(df):
-    """Return the matrix as .xlsx bytes: bold frozen header, wrapped text."""
+def _literal_cells(writer):
+    """Text from PDFs and the LLM must never run as an Excel formula."""
+    for sheet in writer.sheets.values():
+        for row in sheet.iter_rows():
+            for cell in row:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
+
+
+def _evidence_rows(df) -> list[dict]:
+    """One row per verified statement: the PDF quote behind it and its page."""
+    rows = []
+    evidence = st.session_state.get("matrix_evidence", {})
+    for number, (_, paper) in enumerate(df.iterrows(), start=1):
+        found = evidence.get(str(paper.get("Source_file", "")), {})
+        for field in SUMMARY_FIELDS:
+            for item in found.get(field, []):
+                rows.append({
+                    "No.": number,
+                    "Title": str(paper.get("Title", "")),
+                    "Field": field,
+                    "Statement": item.get("claim", ""),
+                    "Quote from the paper": item.get("quote", ""),
+                    "Page": item.get("page"),
+                })
+    return rows
+
+
+def _matrix_to_excel(df, evidence=None):
+    """Return the matrix as .xlsx bytes: bold frozen header, wrapped text.
+    With evidence rows, a second "Evidence" sheet holds the quotes."""
     from openpyxl.styles import Alignment, Font
     from openpyxl.utils import get_column_letter
 
@@ -2893,6 +3051,18 @@ def _matrix_to_excel(df):
         for row in sheet.iter_rows(min_row=2):
             for cell in row:
                 cell.alignment = Alignment(wrap_text=True, vertical="top")
+        if evidence:
+            pd.DataFrame(evidence).to_excel(writer, index=False, sheet_name="Evidence")
+            ev_sheet = writer.sheets["Evidence"]
+            ev_sheet.freeze_panes = "A2"
+            for cell in ev_sheet[1]:
+                cell.font = Font(bold=True)
+            for letter, width in zip("ABCDEF", (6, 36, 14, 55, 70, 7)):
+                ev_sheet.column_dimensions[letter].width = width
+            for row in ev_sheet.iter_rows(min_row=2):
+                for cell in row:
+                    cell.alignment = Alignment(wrap_text=True, vertical="top")
+        _literal_cells(writer)
     return buffer.getvalue()
 
 
@@ -2994,6 +3164,8 @@ def _remove_paper(source: str):
         c for c in state.uploaded_chunks if c.metadata.get("source") != source
     ]
     state.matrix_edits.pop(source, None)
+    state.matrix_evidence.pop(source, None)
+    state.removed_claims.pop(source, None)
     file_id = state.file_ids_by_source.pop(source, None)
     if file_id is not None:
         state.uploaded_ids.discard(file_id)
@@ -3018,6 +3190,7 @@ def _render_matrix(df):
             format_func=lambda i: f"{i + 1}. {df.iloc[i].get('Title', 'unknown')}",
         )
         paper = df.iloc[position]
+        found = st.session_state.matrix_evidence.get(str(paper.get("Source_file", "")), {})
         detail_fields = ("Methodology", "Results", "Limitations", "Research Gap")
         tabs = st.tabs(list(detail_fields))
         for tab, field in zip(tabs, detail_fields):
@@ -3027,6 +3200,19 @@ def _render_matrix(df):
                     st.write(f"No {field.lower()} recorded for this paper.")
                 else:
                     st.markdown(str(value))
+                for item in found.get(field, []):
+                    quote = str(item.get("quote", "")).replace("$", "\\$")
+                    st.markdown(f"> {quote}  \n> — p. {item.get('page')}")
+        removed_total = sum(
+            n for fields in st.session_state.removed_claims.values() for n in fields.values()
+        )
+        if removed_total:
+            noun = "statement" if removed_total == 1 else "statements"
+            st.caption(
+                f"The app removed {removed_total} {noun} it could not find in the "
+                "papers, so nothing unproven is shown. The quotes under each "
+                "field are copied from the PDF."
+            )
 
     st.subheader("Literature review matrix")
     widths = {
@@ -3124,7 +3310,7 @@ def _render_matrix(df):
     with excel_col:
         st.download_button(
             "Excel",
-            data=_matrix_to_excel(df),
+            data=_matrix_to_excel(df, evidence=_evidence_rows(df)),
             file_name="literature_matrix.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             icon=":material/table_view:",

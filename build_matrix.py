@@ -30,6 +30,8 @@ from langchain_community.document_loaders import PyPDFLoader, TextLoader
 from langchain_community.embeddings import HuggingFaceEmbeddings
 from langchain_community.vectorstores import FAISS
 
+from grounding import NOT_STATED, verify_extraction
+
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
@@ -62,46 +64,41 @@ CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 200
 
 EXTRACTION_PROMPT = """You are a research assistant. From the following scientific paper text, extract
-exactly these 12 fields:
-Title, Authors, Year, Journal, Methodology, Results, Limitations, Research Gap,
-Volume, Issue, Pages, DOI.
+exactly these 12 keys:
+Title, Authors, Year, Journal, Volume, Issue, Pages, DOI,
+Methodology, Results, Limitations, Research Gap.
 
-Research Gap is what this paper leaves open: the unanswered question, missing
-data, untested setting or future work the authors point to. If the authors do
-not state future work, derive the gap from the limitations, scope or
-assumptions the paper itself describes (for example a single dataset, one
-country, a small sample or an untested condition). Base it on the paper
-itself, not general knowledge. Use "unknown" only when the text gives no
-basis at all.
+Every statement you give is checked by code against the paper, and any
+statement whose quote is not found word for word in the paper is deleted.
+So only report what the paper itself says.
 
-For Limitations, report the limitations the authors state. If they state
-none, write "Not stated by the authors." and then name any clear scope
-limits of the study (for example one dataset or one industry).
-
-In Limitations and Research Gap, start every sentence that is your own
-reading of the paper, rather than something the authors state, with the
-exact marker "[Inferred] ". Do not mark the authors' own statements. For
-example: "Not stated by the authors. [Inferred] Only one telecom dataset was
-used (p. 3)." or "The authors call for testing deep learning models (p. 12).
-[Inferred] Other industries remain untested (p. 3)."
+Methodology, Results, Limitations and Research Gap are each a JSON list of
+1-4 objects: {{"claim": "...", "quote": "...", "page": N}}.
+- "quote" is copied character for character from ONE place in the paper:
+  8-40 consecutive words, no ellipses (...), no changes, no joining of two
+  places. Do not fix spelling or spacing.
+- "page" is the number of the "[Page N]" marker the quote sits under (1 if
+  there are no markers).
+- "claim" restates the quote closely, in the paper's own words, in one
+  sentence. Copy every number exactly as it appears in the quote. Add
+  nothing that the quote does not say.
+- Limitations: only limitations the authors themselves state.
+- Research Gap: only future work, open questions or gaps the authors
+  themselves state.
+- If the authors state no limitations or no future work, return [] for that
+  key. Never infer, never use general knowledge, never fill a gap yourself.
+- If the paper is a review or survey, Methodology is how the literature was
+  searched and selected, Results are the review's main findings, and
+  Limitations and Research Gap are the gaps the review itself states.
 
 The text may be the start and the end of a long paper, with passages from
 the middle that mention limitations or future work, joined by
 "[... part of the paper omitted ...]" markers. Limitations and future work
-are usually near the end. Write every field about the paper itself: never
-mention the provided text, truncation or omitted parts.
+are usually near the end.
 
-The text may also contain standalone page markers in the form "[Page N]".
-These identify 1-based PDF page positions. In every sentence or claim in
-Methodology, Results, Limitations and Research Gap, put its supporting page
-citation at the end, using "(p. 5)" for one page or "(pp. 5-6)" for a
-continuous range. Use a plain hyphen (-) for page ranges and use only page
-numbers shown in the markers. Do not add page numbers to Title, Authors,
-Year, Journal, Volume, Issue, Pages or DOI. If there are no page markers,
-for example in a .txt file, do not add page numbers.
-
-Journal is the journal or conference name only, without volume, issue or
-pages. Volume, Issue and Pages are the printed publication details from the
+Title, Authors, Year and Journal are strings copied from the paper. Journal
+is the journal or conference name only, without volume, issue or pages.
+Volume, Issue and Pages are the printed publication details from the
 paper's header, footer or first page; Pages is the article's printed page
 range, for example "1-22", not the PDF page markers or a page count. Some
 journals print an article number instead of a page range (for example
@@ -109,20 +106,15 @@ journals print an article number instead of a page range (for example
 number, for example "231". Never invent a range. DOI is the bare DOI,
 for example "10.3390/a17060231", without https://doi.org/ or "doi:". Use ""
 (an empty string), not "unknown", for Volume, Issue, Pages or DOI when the
-paper does not show them.
+paper does not show them. Use "unknown" for a Title, Authors, Year or
+Journal the paper does not show.
 
 If the document is not a research paper at all (for example an invoice,
-policy, letter or form), return "unknown" for every field.
+policy, letter or form), return "unknown" for Title, Authors, Year and
+Journal, "" for Volume, Issue, Pages and DOI, and [] for the other four.
 
-If the paper is a review or survey, Methodology is how the literature was
-searched and selected, Results are the review's main findings or themes, and
-Limitations and Research Gap are the gaps the review identifies in the field.
-
-Return ONLY a valid JSON object with those 12 keys. Use "unknown" for any
-other field you cannot determine. Keep Methodology, Results, Limitations and
-Research Gap concise (2-4 sentences each).
-Write maths with plain Unicode symbols, not LaTeX, so it reads in a table
-and a CSV file: β₁ = 0.9, O(1/√T), x², ≤, ≥, ≈, ∑, ∞, θ, ∇f(x).
+Return ONLY a valid JSON object with those 12 keys. In claims, write maths
+with plain Unicode symbols, not LaTeX: β₁ = 0.9, O(1/√T), x², ≤, ≥, ≈.
 
 --- PAPER TEXT START ---
 {paper_text}
@@ -259,6 +251,7 @@ def looks_empty(fields: dict) -> bool:
     content = ("Title", "Methodology", "Results", "Limitations", "Research Gap")
     return all(
         str(fields.get(f, "unknown")).strip().lower().startswith("unknown")
+        or str(fields.get(f, "")).strip() == NOT_STATED
         for f in content
     )
 
@@ -302,31 +295,37 @@ def strip_bad_pages(text: str, page_count: int) -> str:
     return re.sub(r"[ \t]+([.,;:!?])", r"\1", text)
 
 
-def extract_fields_llm(llm, paper_text: str, page_count: int | None = None) -> dict:
-    """Ask the LLM to extract the eight fields; return a dict.
+def extract_fields_llm(
+    llm,
+    paper_text: str,
+    page_count: int | None = None,
+    page_texts: list[tuple[int, str]] | None = None,
+    trusted: dict | None = None,
+) -> dict:
+    """Ask the LLM for the fields with a verbatim quote behind every
+    statement, then keep only what grounding.verify_extraction proves.
 
-    Retries once if the reply is not valid JSON. If both tries fail, falls
-    back to heuristics and says the LLM extraction failed.
+    page_texts are the real PDF pages [(1-based page, text)]; quotes are
+    searched there. trusted holds the user's own library metadata (used
+    as-is). Adds "_evidence" and "_removed" keys for the app. Retries once
+    if the reply is not valid JSON; then falls back to heuristics.
     """
+    del page_count  # pages now come from where the quote is really found
+    if page_texts is None:
+        page_texts = [(1, paper_text)]
     prompt = EXTRACTION_PROMPT.format(paper_text=prepare_paper_text(paper_text))
     last_error = None
     for _attempt in range(2):
         try:
             response = llm.invoke(prompt)
-            fields = _parse_json_object(str(response.content))
-            if not isinstance(fields, dict):
+            raw = _parse_json_object(str(response.content))
+            if not isinstance(raw, dict):
                 raise ValueError("LLM reply is not a JSON object")
-            extracted = {f: str(fields.get(f, "unknown")) for f in FIELDS}
-            if page_count is not None:
-                extracted = {
-                    field: strip_bad_pages(value, page_count)
-                    for field, value in extracted.items()
-                }
-            for field in CITATION_FIELDS:
-                value = str(fields.get(field) or "").strip()
-                extracted[field] = "" if value.lower() == "unknown" else value
-            extracted["DOI"] = normalise_doi(extracted["DOI"])
-            return extracted
+            fields, evidence, removed = verify_extraction(raw, page_texts, trusted)
+            fields["DOI"] = normalise_doi(fields.get("DOI", ""))
+            fields["_evidence"] = evidence
+            fields["_removed"] = removed
+            return fields
         except Exception as exc:  # noqa: BLE001
             last_error = exc
     print(f"WARNING: LLM extraction failed ({last_error}); using heuristics.")
@@ -369,6 +368,8 @@ def extract_fields_heuristic(
         "Issue": "",
         "Pages": "",
         "DOI": doi,
+        "_evidence": {},
+        "_removed": {},
     }
 
 
@@ -409,15 +410,17 @@ def main():
         if llm:
             print(f"Extracting fields from {path.name} ...")
             if path.suffix.lower() == ".pdf":
-                paper_text = paper_text_with_pages(
-                    [(int(doc.metadata["page"]) + 1, doc.page_content) for doc in docs]
-                )
-                row = extract_fields_llm(llm, paper_text, page_count=len(docs))
+                page_texts = [
+                    (int(doc.metadata["page"]) + 1, doc.page_content) for doc in docs
+                ]
+                paper_text = paper_text_with_pages(page_texts)
+                row = extract_fields_llm(llm, paper_text, page_texts=page_texts)
             else:
                 row = extract_fields_llm(llm, full_text)
         else:
             print(f"Extracting fields from {path.name} (heuristics) ...")
             row = extract_fields_heuristic(full_text)
+        row = {k: v for k, v in row.items() if not k.startswith("_")}
         row["Source_file"] = path.name
         rows.append(row)
         print(f"  -> {row['Title']} ({row['Year']})")

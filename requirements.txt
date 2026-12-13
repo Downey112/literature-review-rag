@@ -16,3 +16,4 @@ python-docx>=1.1
 rapidocr>=3.10  # OCR for scanned PDFs (models ship in the wheel)
 onnxruntime>=1.20  # engine for rapidocr
 pypdfium2>=4.30  # renders PDF pages to images for OCR
+rapidfuzz>=3.9  # fuzzy quote matching for the grounding checks
