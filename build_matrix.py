@@ -53,13 +53,18 @@ FIELDS = [
     "Research Gap",
 ]
 
+# Publication details for references (APA, BibTeX). Kept apart from FIELDS so
+# summaries, checks and comparisons stay about the paper's content.
+CITATION_FIELDS = ["Volume", "Issue", "Pages", "DOI"]
+
 EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 200
 
 EXTRACTION_PROMPT = """You are a research assistant. From the following scientific paper text, extract
-exactly these eight fields:
-Title, Authors, Year, Journal, Methodology, Results, Limitations, Research Gap.
+exactly these 12 fields:
+Title, Authors, Year, Journal, Methodology, Results, Limitations, Research Gap,
+Volume, Issue, Pages, DOI.
 
 Research Gap is what this paper leaves open: the unanswered question, missing
 data, untested setting or future work the authors point to. If the authors do
@@ -85,8 +90,19 @@ Methodology, Results, Limitations and Research Gap, put its supporting page
 citation at the end, using "(p. 5)" for one page or "(pp. 5-6)" for a
 continuous range. Use a plain hyphen (-) for page ranges and use only page
 numbers shown in the markers. Do not add page numbers to Title, Authors,
-Year or Journal. If there are no page markers, for example in a .txt file,
-do not add page numbers.
+Year, Journal, Volume, Issue, Pages or DOI. If there are no page markers,
+for example in a .txt file, do not add page numbers.
+
+Journal is the journal or conference name only, without volume, issue or
+pages. Volume, Issue and Pages are the printed publication details from the
+paper's header, footer or first page; Pages is the article's printed page
+range, for example "1-22", not the PDF page markers or a page count. Some
+journals print an article number instead of a page range (for example
+"Algorithms 2024, 17, 231" or "Article 104512"); then Pages is that article
+number, for example "231". Never invent a range. DOI is the bare DOI,
+for example "10.3390/a17060231", without https://doi.org/ or "doi:". Use ""
+(an empty string), not "unknown", for Volume, Issue, Pages or DOI when the
+paper does not show them.
 
 If the document is not a research paper at all (for example an invoice,
 policy, letter or form), return "unknown" for every field.
@@ -95,8 +111,8 @@ If the paper is a review or survey, Methodology is how the literature was
 searched and selected, Results are the review's main findings or themes, and
 Limitations and Research Gap are the gaps the review identifies in the field.
 
-Return ONLY a valid JSON object with those eight keys. Use "unknown" for any
-field you cannot determine. Keep Methodology, Results, Limitations and
+Return ONLY a valid JSON object with those 12 keys. Use "unknown" for any
+other field you cannot determine. Keep Methodology, Results, Limitations and
 Research Gap concise (2-4 sentences each).
 Write maths with plain Unicode symbols, not LaTeX, so it reads in a table
 and a CSV file: β₁ = 0.9, O(1/√T), x², ≤, ≥, ≈, ∑, ∞, θ, ∇f(x).
@@ -245,6 +261,14 @@ def normalise_title(title: str) -> str:
     return re.sub(r"[^a-z0-9]", "", str(title).lower())
 
 
+def normalise_doi(value) -> str:
+    """'https://doi.org/10.1/x' or 'doi:10.1/x' -> '10.1/x'."""
+    text = str(value or "").strip()
+    text = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", text, flags=re.I)
+    text = re.sub(r"^doi:\s*", "", text, flags=re.I)
+    return text.strip().rstrip(".,;]")
+
+
 def _parse_json_object(content: str) -> dict:
     """Parse the first JSON object in an LLM reply (handles fences and chatter)."""
     content = content.strip()
@@ -291,6 +315,10 @@ def extract_fields_llm(llm, paper_text: str, page_count: int | None = None) -> d
                     field: strip_bad_pages(value, page_count)
                     for field, value in extracted.items()
                 }
+            for field in CITATION_FIELDS:
+                value = str(fields.get(field) or "").strip()
+                extracted[field] = "" if value.lower() == "unknown" else value
+            extracted["DOI"] = normalise_doi(extracted["DOI"])
             return extracted
         except Exception as exc:  # noqa: BLE001
             last_error = exc
@@ -318,6 +346,9 @@ def extract_fields_heuristic(
             authors = line.strip()[:150]
             break
 
+    doi_match = re.search(r"\b10\.\d{4,9}/[^\s\"<>]+", head)
+    doi = normalise_doi(re.sub(r"[)\]}>.,;]+$", "", doi_match.group(0))) if doi_match else ""
+
     return {
         "Title": title,
         "Authors": authors,
@@ -327,6 +358,10 @@ def extract_fields_heuristic(
         "Results": f"unknown ({reason})",
         "Limitations": f"unknown ({reason})",
         "Research Gap": f"unknown ({reason})",
+        "Volume": "",
+        "Issue": "",
+        "Pages": "",
+        "DOI": doi,
     }
 
 
@@ -380,7 +415,7 @@ def main():
         rows.append(row)
         print(f"  -> {row['Title']} ({row['Year']})")
 
-    df = pd.DataFrame(rows, columns=FIELDS + ["Source_file"])
+    df = pd.DataFrame(rows, columns=FIELDS + CITATION_FIELDS + ["Source_file"])
     df.to_csv(CSV_PATH, index=False)
     print(f"Literature matrix written to {CSV_PATH} ({len(df)} rows).")
 

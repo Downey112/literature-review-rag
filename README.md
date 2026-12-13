@@ -12,6 +12,7 @@ Built with Streamlit, LangChain, FAISS, sentence-transformers
 
 - **LLM-assisted extraction** — eight fields per paper:
   Title, Authors, Year, Journal, Methodology, Results, Limitations, Research Gap
+  (plus Volume, Issue, Pages and DOI for references)
   (with a rule-based heuristic fallback if no API key is set). Long papers
   are read from start and end (plus middle passages about limitations), with
   the reference list dropped, so limitations and future work are not missed.
@@ -23,6 +24,14 @@ Built with Streamlit, LangChain, FAISS, sentence-transformers
   that say `unknown` or come from a failed extraction are flagged for
   checking. Download it as CSV, Excel (.xlsx) or **BibTeX (.bib)** for
   Zotero, Mendeley or LaTeX (missing details are left out, never guessed).
+- **APA 7 references** — each paper also gets Volume, Issue, Pages (or
+  article number) and DOI, read from the paper or your Mendeley/Zotero
+  library and editable in the table. The "APA 7 references" panel lists
+  in-text citations by paper No., e.g. (Chong et al., 2023), and an A–Z
+  reference list to copy; **APA (Word)** downloads it with italics,
+  hanging indents and double spacing. Titles are kept as printed, so change
+  them to sentence case yourself if your lecturer asks. Formatting rules
+  live in `apa.py` and are tested in `test_apa.py`.
 - **Remove a paper** — take a wrong upload out of the matrix and the chat
   index without starting over.
 - **RAG chatbot** — answers only questions about the uploaded papers, from
