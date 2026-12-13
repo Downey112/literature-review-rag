@@ -229,6 +229,36 @@ def _strong_ok(statement: str, source_text: str) -> bool:
     )
 
 
+_HEDGES = {
+    "may", "might", "could", "possibly", "potentially", "perhaps", "probably",
+    "likely", "suggest", "suggests", "suggested", "appear", "appears",
+    "appeared", "seem", "seems", "seemed", "sometimes", "some", "often",
+    "partly", "partially", "tend", "tends",
+}
+_CAUSAL = {
+    "cause", "causes", "caused", "causing", "causal", "causally", "leads",
+    "lead", "led", "results", "resulted", "result", "because", "produces",
+    "produced", "drives", "drove", "driven", "triggers", "triggered",
+}
+_CORRELATIONAL = {
+    "associated", "association", "correlated", "correlation", "correlates",
+    "linked", "relationship", "related", "co-occurs", "co-occurred",
+}
+
+
+def _certainty_ok(statement: str, source_sentence: str) -> bool:
+    """A hedged source ('may reduce') must not become a plain fact
+    ('reduces'), and a correlational one ('associated with') must not
+    become causal ('causes')."""
+    st = set(_WORD.findall(normalise(statement)))
+    src = set(_WORD.findall(normalise(source_sentence)))
+    if src & _HEDGES and not st & _HEDGES:
+        return False
+    if st & _CAUSAL and not src & _CAUSAL and src & _CORRELATIONAL:
+        return False
+    return True
+
+
 def _makes_claim(text: str) -> bool:
     """Negation, direction or superlative words: the text asserts something."""
     words = set(_WORD.findall(normalise(text)))
@@ -392,6 +422,7 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
     if best is not None and (
         has_negation(statement) != has_negation(best)
         or not _direction_ok(statement, best)
+        or not _certainty_ok(statement, best)
     ):
         return False
     # Superlatives ("best", "all") and names ("Adam", "CIFAR-10") must be

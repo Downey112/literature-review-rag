@@ -544,3 +544,30 @@ class CodexRound3Tests(unittest.TestCase):
         self.assertTrue(supported("İzmir provided the validation dataset.", ["İzmir provided the validation dataset."]))
         self.assertTrue(supported("The results were significantly better [E1].",
                                   ["The results were better, a difference of high significance."]))
+
+
+# --- hedging and causal-language probes ---------------------------------
+
+import pytest as _pytest
+
+
+@_pytest.mark.parametrize("statement,source", [
+    ("Exercise lowers blood pressure in adults.", "Exercise may lower blood pressure in adults."),
+    ("The drug cures the disease in patients.", "The drug might cure the disease in patients."),
+    ("The model improves accuracy on the dataset.", "The model sometimes improves accuracy on the dataset."),
+    ("Exercise causes lower blood pressure in adults.", "Exercise was associated with lower blood pressure in adults."),
+    ("Smoking led to lung cancer among the participants.", "Smoking was correlated with lung cancer among the participants."),
+    ("Stress results in poor sleep in students.", "Stress is linked to poor sleep in students."),
+])
+def test_hedge_removed_or_causal_upgrade_is_rejected(statement, source):
+    assert not supported(statement, [source])
+
+
+@_pytest.mark.parametrize("statement,source", [
+    ("Exercise may lower blood pressure in adults.", "Exercise may lower blood pressure in adults."),
+    ("Exercise might lower blood pressure in adults.", "Exercise may lower blood pressure in adults."),
+    ("Exercise was associated with lower blood pressure in adults.", "Exercise was associated with lower blood pressure in adults."),
+    ("Smoking caused lung cancer among the participants.", "Smoking caused lung cancer among the participants."),
+])
+def test_faithful_hedging_and_causality_still_pass(statement, source):
+    assert supported(statement, [source])
