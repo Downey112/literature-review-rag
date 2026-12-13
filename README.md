@@ -32,9 +32,27 @@ Built with Streamlit, LangChain, FAISS, sentence-transformers
   hanging indents and double spacing. Titles are kept as printed, so change
   them to sentence case yourself if your lecturer asks. Formatting rules
   live in `apa.py` and are tested in `test_apa.py`.
+- **Checks before you cite** — sentences in Limitations and Research Gap
+  that are the app's own reading, not the authors' words, start with
+  **[Inferred]**, and the matrix lists those papers. A "Check these results"
+  box flags very high scores (98% and above, a common sign of data leakage or
+  testing on training data) and results with no numbers (`checks.py`).
+- **Continue from a saved matrix** — upload a CSV or Excel matrix downloaded
+  from the app earlier and your edited rows come back (duplicates skipped,
+  up to 30 rows). The PDFs are not stored, so the chat and comparisons answer
+  from the matrix for those papers (`saved_matrix.py`).
+- **Scanned PDFs (OCR)** — a PDF with no selectable text gets a "Read with
+  OCR" button. OCR (rapidocr, models included in the package) reads up to 12
+  pages, the first and last ones, and takes a few minutes (`ocr.py`).
+- **Try again** — a PDF that failed can be retried in the same session.
+  Uploads are told apart by a content hash, so two files with the same name
+  and size no longer clash.
 - **Remove a paper** — take a wrong upload out of the matrix and the chat
   index without starting over.
-- **RAG chatbot** — answers only questions about the uploaded papers, from
+- **RAG chatbot** — every sentence ends with its source, e.g. [No. 2, p. 5]
+  (paper No. 2, PDF page 5); made-up labels are removed and sentences with
+  no source are counted under the answer (`citations.py`). It answers only
+  questions about the uploaded papers, from
   the matrix summaries of every paper plus retrieved passages (spread across
   papers so one long paper can't crowd out the rest), with the source files
   cited; off-topic questions

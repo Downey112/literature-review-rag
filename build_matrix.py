@@ -78,6 +78,13 @@ For Limitations, report the limitations the authors state. If they state
 none, write "Not stated by the authors." and then name any clear scope
 limits of the study (for example one dataset or one industry).
 
+In Limitations and Research Gap, start every sentence that is your own
+reading of the paper, rather than something the authors state, with the
+exact marker "[Inferred] ". Do not mark the authors' own statements. For
+example: "Not stated by the authors. [Inferred] Only one telecom dataset was
+used (p. 3)." or "The authors call for testing deep learning models (p. 12).
+[Inferred] Other industries remain untested (p. 3)."
+
 The text may be the start and the end of a long paper, with passages from
 the middle that mention limitations or future work, joined by
 "[... part of the paper omitted ...]" markers. Limitations and future work
