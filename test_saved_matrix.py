@@ -91,3 +91,17 @@ def test_unreadable_xlsx_returns_student_message():
 def test_cp1252_csv_fallback():
     rows, _ = rows_from_saved_matrix(b"Title,Authors\nCaf\xe9 study,Andr\xe9\n", "m.csv", FIELDS, set(), set())
     assert rows[0]["Title"] == "Café study" and rows[0]["Authors"] == "André"
+
+
+def test_non_latin_titles_are_not_duplicates():
+    rows, _ = rows_from_saved_matrix("Title\n城市交通\n乡村教育\n".encode("utf-8"), "m.csv", FIELDS, set(), set())
+    assert len(rows) == 2
+
+
+def test_xlsx_zip_bomb_is_refused(monkeypatch):
+    import saved_matrix
+    buffer = io.BytesIO()
+    pd.DataFrame([{"Title": "A"}]).to_excel(buffer, index=False)
+    monkeypatch.setattr(saved_matrix, "MAX_XLSX_UNZIPPED_BYTES", 10)
+    rows, messages = rows_from_saved_matrix(buffer.getvalue(), "m.xlsx", FIELDS, set(), set())
+    assert rows == [] and messages[0].startswith("Could not read this file.")

@@ -34,3 +34,20 @@ def test_ocr_reads_image_pdf():
     result = ocr_pdf(pdf.getvalue(), [0, 5])  # page 5 does not exist: ignored
     assert len(result) == 1 and result[0][0] == 0
     assert "churn" in result[0][1].lower()
+
+
+def test_huge_page_is_scaled_down():
+    from ocr import MAX_PAGE_PIXELS, _render_scale
+    scale = _render_scale(14400, 14400, 150)  # a 200-inch page
+    assert (14400 * scale) ** 2 <= MAX_PAGE_PIXELS * 1.001
+    assert _render_scale(595, 842, 150) == 150 / 72  # A4 untouched
+
+
+def test_reload_keeps_lock_and_engine():
+    import importlib
+    import ocr
+    lock = ocr._LOCK
+    ocr._ENGINE = sentinel = object()
+    importlib.reload(ocr)
+    assert ocr._LOCK is lock and ocr._ENGINE is sentinel
+    ocr._ENGINE = None

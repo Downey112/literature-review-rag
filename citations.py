@@ -36,13 +36,18 @@ _ID_GROUP = rf"\[(?:{_ID}(?:\s*,\s*{_ID})*)\]"
 _CITATION_GROUP = re.compile(rf"{_ID_GROUP}(?:[ \t]*{_ID_GROUP})*")
 _SINGLE_READABLE = (
     r"(?:No\.\s*\d+(?:,\s*p\.\s*\d+)?|"
-    r"[A-Za-z0-9_.-]+\.(?:pdf|txt|docx?)(?:,\s*p\.\s*\d+)?)"
+    r"[^\[\];\n]+?\.(?:pdf|txt|docx?)(?:,\s*p\.\s*\d+)?)"
 )
 _READABLE_INNER = rf"{_SINGLE_READABLE}(?:;\s*{_SINGLE_READABLE})*"
 _READABLE_CITATION = re.compile(rf"\[{_READABLE_INNER}\]", re.IGNORECASE)
+# Only when the cite ends the line or the next sentence starts with a capital,
+# so "ended. [S2] describes ..." (cite as subject) is left alone.
 _POST_PUNCTUATION_CITATION = re.compile(
-    rf"([.!?])([ \t]+)(\[{_READABLE_INNER}\])", re.IGNORECASE
+    rf"([.!?])([ \t]+)(\[{_READABLE_INNER}\])(?=[ \t]*(?:$|\n)|[ \t]+[A-Z*(])",
+    re.MULTILINE,  # no IGNORECASE: [A-Z] must mean a capital letter
 )
+_DIRECT_PAPER_CITE = re.compile(r"\[No\.\s*(\d+)(?:,\s*p\.\s*\d+)?\]")
+_CODE = re.compile(r"```.*?```|`[^`\n]+`", re.DOTALL)
 _MATH = re.compile(r"\$\$.*?\$\$|\$(?!\$).*?\$", re.DOTALL)
 _MARKDOWN_LINK = re.compile(r"\[[^\]\n]*\]\([^)\n]*\)")
 _FIXED_REFUSAL = re.compile(
@@ -60,6 +65,7 @@ def _protect(text: str):
         protected.append((token, match.group(0)))
         return token
 
+    text = _CODE.sub(store, text)
     text = _MATH.sub(store, text)
     text = _MARKDOWN_LINK.sub(store, text)
     return text, protected
@@ -155,9 +161,20 @@ def resolve_citations(answer: str, id_map: dict, paper_count: int) -> tuple[str,
         removed_invalid += removed
         return replacement
 
-    resolved = _CITATION_GROUP.sub(replace, protected_answer)
-    resolved = re.sub(r"[ \t]{2,}", " ", resolved)
-    resolved = re.sub(r"[ \t]+([.,!?;:])", r"\1", resolved)
+    def drop_bad_direct(match):
+        # A "[No. 9]" the model wrote itself, for a paper that isn't there.
+        nonlocal removed_invalid
+        if 1 <= int(match.group(1)) <= paper_count:
+            return match.group(0)
+        removed_invalid += 1
+        return ""
+
+    resolved = _DIRECT_PAPER_CITE.sub(drop_bad_direct, protected_answer)
+    resolved = _CITATION_GROUP.sub(replace, resolved)
+    # Collapse gaps left by removed cites, but keep leading indentation
+    # (nested Markdown lists).
+    resolved = re.sub(r"(?<=\S)[ \t]{2,}", " ", resolved)
+    resolved = re.sub(r"(?<=\S)[ \t]+([.,!?;:])", r"\1", resolved)
     resolved = _restore(resolved, protected)
     resolved = _attach_citations_to_sentences(resolved)
     return resolved, _count_uncited(resolved), removed_invalid

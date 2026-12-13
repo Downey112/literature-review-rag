@@ -533,13 +533,16 @@ def _process_uploads(items, cfg):
                             label=f"Reading {name} with OCR: page {done}/{total}"
                         ),
                     )
+                    # Keep selectable text where a page has enough of it; use
+                    # OCR for the rest.
+                    by_page = {d.metadata["page"]: d.page_content for d in page_docs}
+                    for page_index, text in ocr_pages:
+                        text = clean_text(text)
+                        if text.strip() and len(by_page.get(page_index, "")) < LOW_TEXT_CHARS_PER_PAGE:
+                            by_page[page_index] = text
                     page_docs = [
-                        Document(
-                            page_content=clean_text(text),
-                            metadata={"source": name, "page": page_index},
-                        )
-                        for page_index, text in ocr_pages
-                        if clean_text(text).strip()
+                        Document(page_content=text, metadata={"source": name, "page": page_index})
+                        for page_index, text in sorted(by_page.items())
                     ]
                     full_text = "\n\n".join(d.page_content for d in page_docs).strip()
                     low_text = False  # OCR read what it could; don't warn again
@@ -2048,6 +2051,7 @@ def _render_retry_controls(items):
             st.markdown(f"**{failure['name']}**: {reason}")
         with cols[1]:
             if st.button("Try again", key=f"retry_{file_id}", icon=":material/refresh:"):
+                st.session_state.ocr_ids.discard(file_id)
                 st.session_state.processed_ids.discard(file_id)
                 st.session_state.failed_uploads.pop(file_id, None)
                 st.rerun()
@@ -2079,11 +2083,13 @@ def _render_saved_matrix_upload():
         ),
     )
     if saved_file is None:
+        # Taking the file out of the box lets the same file be loaded again.
+        st.session_state.saved_matrix_ids.clear()
         return
     data = saved_file.getvalue()
     saved_id = hashlib.sha1(data).hexdigest()
     if saved_id in st.session_state.saved_matrix_ids:
-        return
+        return  # already loaded; Streamlit reruns keep the file attached
     st.session_state.saved_matrix_ids.add(saved_id)
     rows, messages = saved_matrix.rows_from_saved_matrix(
         data,

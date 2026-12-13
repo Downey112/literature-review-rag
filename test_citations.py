@@ -90,3 +90,28 @@ def test_latex_and_markdown_link_are_untouched(id_map):
     answer = "Use $x_{[1]}$ and [this link](https://example.test/[E99]) in context."
     resolved, _, invalid = resolve_citations(answer, id_map, 3)
     assert resolved == answer and invalid == 0
+
+
+def test_made_up_direct_paper_cite_is_removed(id_map):
+    answer, uncited, invalid = resolve_citations(
+        "This sentence cites a paper that does not exist [No. 9].", id_map, 3
+    )
+    assert "[No. 9]" not in answer and invalid == 1 and uncited == 1
+
+
+def test_cite_as_subject_is_not_moved(id_map):
+    answer, _, _ = resolve_citations("The first study ended. [S2] describes the follow-up.", id_map, 3)
+    assert answer == "The first study ended. [No. 2] describes the follow-up."
+
+
+def test_nested_list_indentation_and_code_kept(id_map):
+    answer = "- Outer point with plenty of words here [E1]\n    - Inner point with plenty of words here [E2]\n`a  b [E1]`"
+    resolved, _, _ = resolve_citations(answer, id_map, 3)
+    assert "\n    - Inner" in resolved and "`a  b [E1]`" in resolved
+
+
+def test_filename_with_spaces_counts_as_cited():
+    answer, uncited, _ = resolve_citations(
+        "This finding comes from a file without a paper number [E1].", {"E1": "My Study.pdf, p. 5"}, 3
+    )
+    assert "[My Study.pdf, p. 5]" in answer and uncited == 0

@@ -6,10 +6,12 @@ as matrix rows (the PDFs themselves are not stored). No Streamlit, unit tested.
 
 import io
 import re
+import zipfile
 
 import pandas as pd
 
 MAX_SAVED_ROWS = 30
+MAX_XLSX_UNZIPPED_BYTES = 60 * 1024 * 1024  # a 30-row matrix is far smaller
 _READ_ERROR = (
     "Could not read this file. Download the matrix from this app again and "
     "upload that file."
@@ -17,7 +19,8 @@ _READ_ERROR = (
 
 
 def _normalise_title(value) -> str:
-    return re.sub(r"[^a-z0-9]", "", str(value).lower())
+    """Letters and digits in any script, case-folded ('' if none)."""
+    return re.sub(r"[\W_]", "", str(value).casefold())
 
 
 def _cell_text(value) -> str:
@@ -37,6 +40,9 @@ def _read_frame(data: bytes, extension: str) -> pd.DataFrame:
             return pd.read_csv(io.BytesIO(data), encoding="utf-8-sig", dtype=str, keep_default_na=False)
         except UnicodeDecodeError:
             return pd.read_csv(io.BytesIO(data), encoding="cp1252", dtype=str, keep_default_na=False)
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        if sum(info.file_size for info in archive.infolist()) > MAX_XLSX_UNZIPPED_BYTES:
+            raise ValueError("workbook too large when unzipped")
     return pd.read_excel(
         io.BytesIO(data), sheet_name=0, engine="openpyxl", dtype=str, keep_default_na=False
     )
@@ -79,7 +85,7 @@ def rows_from_saved_matrix(
         if not title:
             continue
         normalised = _normalise_title(title)
-        if normalised in titles:
+        if normalised and normalised in titles:
             duplicate_count += 1
             if duplicate_count <= 5:
                 messages.append(f'Skipped "{title}": already in the matrix.')
