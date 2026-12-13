@@ -58,12 +58,20 @@ import importlib
 
 import apa
 import build_matrix
+import checks
+import citations
+import ocr
+import saved_matrix
 
 # Streamlit Cloud reruns this file with new code after a deploy, but keeps the
-# old build_matrix and apa modules in memory, so names added to them raise
-# ImportError. Reloading them on every run keeps the files in step.
+# old modules in memory, so names added to them raise ImportError. Reloading
+# them on every run keeps the files in step.
 importlib.reload(build_matrix)
 importlib.reload(apa)
+importlib.reload(checks)
+importlib.reload(citations)
+importlib.reload(ocr)
+importlib.reload(saved_matrix)
 
 from apa import (  # noqa: E402
     _apa_in_text,
@@ -230,7 +238,10 @@ RAG_PROMPT = ChatPromptTemplate.from_messages(
             "3. If the question is about the papers but the summaries and "
             "excerpts don't contain the answer, say that the uploaded papers "
             "don't cover it.\n"
-            "4. Cite the source file names you used.\n"
+            "4. Cite every sentence that uses the papers: put [E1] etc. for an "
+            "excerpt, or [S2] for the summary of paper No. 2, at the end of the "
+            "sentence, before the full stop. Use only these labels; never "
+            "invent one.\n"
             "5. Keep answers short and scannable: bold labels or #### headings "
             "only (never #, ## or ###).\n\n"
             "Formatting: write every formula, variable and symbol in LaTeX. "
@@ -273,14 +284,49 @@ def _diverse_docs(docs, limit: int):
     return picked
 
 
-def answer_with_llm(cfg, retriever, question: str, papers: str, summaries: str):
-    """RAG answer: matrix summaries plus passages spread across papers."""
-    docs = _diverse_docs(retriever.invoke(question), CONTEXT_PASSAGES)
-    context = "\n\n---\n\n".join(
-        f"[{PureWindowsPath(d.metadata.get('source', 'unknown')).name}]\n"
-        f"{d.page_content}"
-        for d in docs
+def answer_with_llm(
+    cfg,
+    retriever,
+    question: str,
+    papers: str,
+    summaries: str,
+    source_to_no: dict | None = None,
+    paper_count: int = 0,
+):
+    """RAG answer: matrix summaries plus passages spread across papers.
+
+    Returns (answer, docs, uncited_sentences, removed_citations). With no
+    retriever (papers loaded from a saved matrix) it answers from the
+    summaries only.
+    """
+    source_to_no = source_to_no or {}
+    docs = (
+        _diverse_docs(retriever.invoke(question), CONTEXT_PASSAGES)
+        if retriever is not None
+        else []
     )
+    passages = []
+    for doc in docs:
+        source = _source_of(doc)
+        raw_page = doc.metadata.get("page")
+        try:
+            page = int(raw_page) + 1 if raw_page is not None else None
+        except (TypeError, ValueError):
+            page = None
+        passages.append(
+            {
+                "source": source,
+                "page": page,
+                "paper_no": source_to_no.get(source),
+                "text": doc.page_content,
+            }
+        )
+    context, id_map = citations.build_context(passages)
+    if not docs:
+        context = (
+            "(No PDF excerpts: these papers were loaded from a saved matrix, "
+            "so answer from the summaries.)"
+        )
     response = (RAG_PROMPT | make_llm(cfg)).invoke(
         {
             "context": context,
@@ -291,8 +337,9 @@ def answer_with_llm(cfg, retriever, question: str, papers: str, summaries: str):
     )
     answer = clean_text(response.content)
     if OFF_TOPIC_REPLY in answer:
-        return OFF_TOPIC_REPLY, []
-    return answer, docs
+        return OFF_TOPIC_REPLY, [], 0, 0
+    answer, uncited, removed = citations.resolve_citations(answer, id_map, paper_count)
+    return answer, docs, uncited, removed
 
 
 def answer_retrieval_only(retriever, question: str):
@@ -370,6 +417,15 @@ def _render_message(message):
             st.markdown(message["content"])
         _render_sources(message.get("sources", []))
         _render_evidence(message.get("evidence", []))
+        uncited = message.get("uncited", 0)
+        if uncited:
+            noun = "sentence has" if uncited == 1 else "sentences have"
+            st.caption(f"{uncited} {noun} no source. Check them against the papers.")
+        removed_cites = message.get("removed_cites", 0)
+        if removed_cites:
+            st.caption(
+                f"Removed {removed_cites} citation(s) that didn't match any passage."
+            )
 
 
 def _format_year(value):
@@ -455,6 +511,7 @@ def _process_uploads(items, cfg):
         try:
             with st.status(f"Reading {name}...") as status:
                 reader = PdfReader(io.BytesIO(item["data"]))
+                page_count = len(reader.pages)
                 page_docs = []
                 for i, page in enumerate(reader.pages):
                     text = clean_text(page.extract_text() or "")
@@ -466,20 +523,54 @@ def _process_uploads(items, cfg):
                             )
                         )
                 full_text = "\n\n".join(d.page_content for d in page_docs).strip()
+                low_text = len(full_text) / max(page_count, 1) < LOW_TEXT_CHARS_PER_PAGE
+
+                if low_text and file_id in st.session_state.ocr_ids and ocr.ocr_available():
+                    ocr_pages = ocr.ocr_pdf(
+                        item["data"],
+                        ocr.pages_to_ocr(page_count),
+                        progress=lambda done, total: status.update(
+                            label=f"Reading {name} with OCR: page {done}/{total}"
+                        ),
+                    )
+                    page_docs = [
+                        Document(
+                            page_content=clean_text(text),
+                            metadata={"source": name, "page": page_index},
+                        )
+                        for page_index, text in ocr_pages
+                        if clean_text(text).strip()
+                    ]
+                    full_text = "\n\n".join(d.page_content for d in page_docs).strip()
+                    low_text = False  # OCR read what it could; don't warn again
 
                 if not full_text:
                     status.update(
                         label=f"Skipped {name}: no text found",
                         state="error",
                     )
-                    st.warning(
-                        f"{name}: no text found. It may be a "
-                        "scanned PDF; try one with selectable text."
-                    )
+                    st.session_state.failed_uploads[file_id] = {
+                        "name": name,
+                        "reason": "no_text",
+                    }
+                    if file_id.startswith(("mendeley:", "zotero:")):
+                        st.warning(
+                            f"{name}: no text found. It may be a scanned PDF. "
+                            "Upload the PDF file itself to read it with OCR."
+                        )
+                    elif ocr.ocr_available() and file_id not in st.session_state.ocr_ids:
+                        st.warning(
+                            f"{name}: no text found. It may be a scanned PDF; "
+                            "use Read with OCR below."
+                        )
+                    else:
+                        st.warning(
+                            f"{name}: no text found. It may be a "
+                            "scanned PDF; try one with selectable text."
+                        )
                     continue
 
-                page_count = len(reader.pages)
-                if len(full_text) / max(page_count, 1) < LOW_TEXT_CHARS_PER_PAGE:
+                if low_text:
                     st.warning(
                         f"{name}: only a little text could be read from it, "
                         "so some matrix fields may say unknown. Parts of it "
@@ -557,13 +648,16 @@ def _process_uploads(items, cfg):
                 st.session_state.extra_rows.append(row)
                 st.session_state.file_ids_by_source[name] = file_id
                 status.update(label=f"Added {name}", state="complete")
+            st.session_state.failed_uploads.pop(file_id, None)
             st.toast(f"Added {name}", icon=":material/check_circle:")
         except Exception as exc:  # noqa: BLE001
-            st.error(
-                f"Could not read {name}. Check that it is a "
-                "readable PDF with selectable text, then upload it again. "
-                f"Details: {exc}"
+            st.session_state.failed_uploads[file_id] = {"name": name, "reason": "error"}
+            retry_hint = (
+                "Import it again to retry."
+                if file_id.startswith(("mendeley:", "zotero:"))
+                else "Use Try again below, or check that it is a readable PDF."
             )
+            st.error(f"Could not read {name}. {retry_hint} Details: {exc}")
 
 
 def _add_to_session_index(chunks):
@@ -1646,6 +1740,9 @@ def _init_state():
         "suggestion_epoch": 0,
         "processed_ids": set(),
         "uploaded_ids": set(),
+        "failed_uploads": {},
+        "ocr_ids": set(),
+        "saved_matrix_ids": set(),
         "extra_rows": [],
         "uploaded_chunks": [],
         "matrix_edits": {},
@@ -1904,17 +2001,25 @@ def _render_upload_controls(cfg):
         )
     st.caption(privacy)
 
-    if uploaded_files:
-        items = [
+    items = []
+    for uploaded_file in uploaded_files or []:
+        data = uploaded_file.getvalue()
+        items.append(
             {
                 "name": uploaded_file.name,
-                "data": uploaded_file.getvalue(),
-                "file_id": f"{uploaded_file.name}:{uploaded_file.size}",
+                "data": data,
+                # The content hash tells apart two files with the same name and size.
+                "file_id": (
+                    f"{uploaded_file.name}:{uploaded_file.size}:"
+                    f"{hashlib.sha1(data).hexdigest()[:12]}"
+                ),
                 "metadata": None,
             }
-            for uploaded_file in uploaded_files
-        ]
+        )
+    if items:
         _process_uploads(items, cfg)
+    _render_retry_controls(items)
+    _render_saved_matrix_upload()
 
     _render_mendeley_controls(cfg)
     _render_zotero_controls(cfg)
@@ -1923,6 +2028,85 @@ def _render_upload_controls(cfg):
 # ---------------------------------------------------------------------------
 # Compare papers and draft a review outline (one LLM call each, on demand)
 # ---------------------------------------------------------------------------
+def _render_retry_controls(items):
+    """Try again / Read with OCR for uploads that failed this session."""
+    can_ocr = ocr.ocr_available()
+    shown = set()
+    offered_ocr = False
+    for item in items:
+        file_id = item["file_id"]
+        failure = st.session_state.failed_uploads.get(file_id)
+        if failure is None or file_id in shown:
+            continue
+        shown.add(file_id)
+        no_text = failure["reason"] == "no_text"
+        show_ocr = no_text and can_ocr and file_id not in st.session_state.ocr_ids
+        offered_ocr = offered_ocr or show_ocr
+        cols = st.columns([3, 1, 1] if show_ocr else [3, 1], vertical_alignment="center")
+        with cols[0]:
+            reason = "no text found (scanned?)" if no_text else "could not be read"
+            st.markdown(f"**{failure['name']}**: {reason}")
+        with cols[1]:
+            if st.button("Try again", key=f"retry_{file_id}", icon=":material/refresh:"):
+                st.session_state.processed_ids.discard(file_id)
+                st.session_state.failed_uploads.pop(file_id, None)
+                st.rerun()
+        if show_ocr:
+            with cols[2]:
+                if st.button("Read with OCR", key=f"ocr_{file_id}", icon=":material/document_scanner:"):
+                    st.session_state.ocr_ids.add(file_id)
+                    st.session_state.processed_ids.discard(file_id)
+                    st.session_state.failed_uploads.pop(file_id, None)
+                    st.rerun()
+    if offered_ocr:
+        st.caption(
+            f"OCR reads up to {ocr.OCR_MAX_PAGES} pages (the first and last ones) "
+            "and can take a few minutes."
+        )
+
+
+def _render_saved_matrix_upload():
+    """Bring back a matrix downloaded earlier (CSV or Excel)."""
+    saved_file = st.file_uploader(
+        "Continue from a saved matrix",
+        type=["csv", "xlsx"],
+        accept_multiple_files=False,
+        key="saved_matrix_upload",
+        help=(
+            "Upload a CSV or Excel matrix you downloaded from this app earlier. "
+            "Your edits come back; the PDFs are not stored, so the chat answers "
+            "from the matrix only for these papers."
+        ),
+    )
+    if saved_file is None:
+        return
+    data = saved_file.getvalue()
+    saved_id = hashlib.sha1(data).hexdigest()
+    if saved_id in st.session_state.saved_matrix_ids:
+        return
+    st.session_state.saved_matrix_ids.add(saved_id)
+    rows, messages = saved_matrix.rows_from_saved_matrix(
+        data,
+        saved_file.name,
+        list(FIELDS) + list(CITATION_FIELDS),
+        existing_sources={
+            str(row.get("Source_file", "")) for row in st.session_state.extra_rows
+        },
+        existing_titles={
+            normalise_title(row.get("Title", "")) for row in st.session_state.extra_rows
+        },
+    )
+    for row in rows:
+        st.session_state.extra_rows.append(
+            {key: clean_text(value) for key, value in row.items()}
+        )
+    if rows:
+        label = "paper" if len(rows) == 1 else "papers"
+        st.success(f"Loaded {len(rows)} {label} from {saved_file.name}.")
+    for message in messages:
+        st.info(message)
+
+
 COMPARE_ASPECTS = ["Methodology", "Results", "Limitations", "Research Gap"]
 MAX_COMPARE_PAPERS = 8
 MAX_COMPARE_PASSAGES = 16
@@ -2511,7 +2695,8 @@ def _render_chat(cfg, df):
         )
 
     retriever = _get_active_retriever()
-    if retriever is None:
+    matrix_only = retriever is None and not df.empty and bool(cfg["api_key"])
+    if retriever is None and not matrix_only:
         if cfg["upload_password"]:
             st.info(
                 "No papers yet. Unlock uploads above and add a PDF to start "
@@ -2521,9 +2706,16 @@ def _render_chat(cfg, df):
             st.info("No papers yet. Uploads are turned off on this site.")
         return
 
-    st.caption(
-        "Answers use retrieved passages only. Source files are shown with each answer."
-    )
+    if matrix_only:
+        st.caption(
+            "These papers came from a saved matrix, so answers use the matrix "
+            "only (no PDF passages). [No. 2] means paper No. 2."
+        )
+    else:
+        st.caption(
+            "Answers use retrieved passages only. [No. 2, p. 5] means paper "
+            "No. 2, PDF page 5; the passages are listed under each answer."
+        )
     if not cfg["api_key"]:
         st.info(
             "Retrieval-only mode: without an LLM API key, responses show relevant "
@@ -2552,14 +2744,23 @@ def _render_chat(cfg, df):
             st.markdown(question)
         with st.chat_message("assistant", avatar=ASSISTANT_AVATAR):
             try:
+                uncited = removed_cites = 0
                 with st.spinner("Searching the papers..."):
                     if cfg["api_key"]:
-                        answer, docs = answer_with_llm(
+                        source_to_no = {
+                            str(source): number
+                            for number, source in enumerate(
+                                df.get("Source_file", pd.Series(dtype=str)), start=1
+                            )
+                        }
+                        answer, docs, uncited, removed_cites = answer_with_llm(
                             cfg,
                             retriever,
                             question,
                             _paper_list(df),
                             _paper_summaries(df),
+                            source_to_no,
+                            len(df),
                         )
                     else:
                         answer, docs = answer_retrieval_only(retriever, question)
@@ -2568,6 +2769,8 @@ def _render_chat(cfg, df):
                     "content": answer,
                     "sources": _source_names(docs),
                     "evidence": _evidence_for_docs(docs),
+                    "uncited": uncited,
+                    "removed_cites": removed_cites,
                 }
             except Exception as exc:  # noqa: BLE001
                 reply = {
@@ -2636,7 +2839,7 @@ def _paper_summaries(df) -> str:
     blocks = []
     for number, (_, paper) in enumerate(df.iterrows(), start=1):
         lines = [
-            f"{number}. [{paper.get('Source_file', '')}] "
+            f"[S{number}] {number}. [{paper.get('Source_file', '')}] "
             f"{paper.get('Title', 'unknown')} ({paper.get('Year', '')})"
         ]
         for field in SUMMARY_FIELDS:
@@ -2842,6 +3045,26 @@ def _render_matrix(df):
             "These cells may be missing or wrong. Check them against the PDF "
             "and fix them in the table below.\n\n"
             + "\n".join(f"- {line}" for line in flagged[:10])
+        )
+
+    inferred = []
+    result_checks = []
+    for number, (_, row) in enumerate(df.iterrows(), start=1):
+        title = str(row.get("Title", "") or row.get("Source_file", "") or "untitled")
+        if any(checks.has_inference(row.get(f)) for f in ("Limitations", "Research Gap")):
+            inferred.append(f"No. {number} {title}")
+        for flag in checks.result_flags(row.get("Results")):
+            result_checks.append(f"No. {number} {title}: {flag}")
+    if inferred:
+        st.info(
+            "**[Inferred]** marks the app's own reading of a paper, not the "
+            "authors' words. Check it before you cite it.\n\n"
+            + "\n".join(f"- {line}" for line in inferred[:10])
+        )
+    if result_checks:
+        st.warning(
+            "**Check these results** against the paper before you rely on them.\n\n"
+            + "\n".join(f"- {line}" for line in result_checks[:10])
         )
 
     st.caption(
