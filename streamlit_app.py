@@ -56,20 +56,32 @@ from pypdf import PdfReader
 
 import importlib
 
+import apa
 import build_matrix
 
 # Streamlit Cloud reruns this file with new code after a deploy, but keeps the
-# old build_matrix module in memory, so names added to it raise ImportError.
-# Reloading it on every run keeps both files in step.
+# old build_matrix and apa modules in memory, so names added to them raise
+# ImportError. Reloading them on every run keeps the files in step.
 importlib.reload(build_matrix)
+importlib.reload(apa)
 
+from apa import (  # noqa: E402
+    _apa_in_text,
+    _apa_sorted_rows,
+    _apa_to_docx,
+    _known_value,
+    _plain_apa_reference,
+    _split_authors,
+)
 from build_matrix import (  # noqa: E402
     CHUNK_OVERLAP,
     CHUNK_SIZE,
+    CITATION_FIELDS,
     FIELDS,
     extract_fields_heuristic,
     extract_fields_llm,
     looks_empty,
+    normalise_doi,
     normalise_title,
     paper_text_with_pages,
 )
@@ -337,7 +349,7 @@ def _save_matrix_edits(editor_key):
             continue
         source_edits = matrix_edits.setdefault(source, {})
         for field, value in changes.items():
-            if field in FIELDS:
+            if field in FIELDS or field in CITATION_FIELDS:
                 source_edits[field] = "" if value is None else str(value)
     st.session_state.matrix_editor_epoch += 1
 
@@ -373,25 +385,32 @@ def _format_year(value):
 def _combined_matrix(base_df):
     extra_rows = st.session_state.extra_rows
     if base_df is None:
-        base_df = pd.DataFrame(columns=list(FIELDS) + ["Source_file"])
+        base_df = pd.DataFrame(columns=list(FIELDS) + CITATION_FIELDS + ["Source_file"])
     if extra_rows:
         combined = pd.concat(
             [base_df, pd.DataFrame(extra_rows)], ignore_index=True, sort=False
         )
     else:
         combined = base_df.copy()
+    # Older rows and CSVs have no citation columns yet.
+    for field in CITATION_FIELDS:
+        if field not in combined.columns:
+            combined[field] = ""
     if "Year" in combined.columns:
         combined["Year"] = combined["Year"].map(_format_year)
     edits = st.session_state.matrix_edits
     if edits and "Source_file" in combined.columns:
         for index, source in combined["Source_file"].items():
             for field, value in edits.get(str(source), {}).items():
-                if field in FIELDS:
+                if field in FIELDS or field in CITATION_FIELDS:
                     combined.at[index, field] = value
     # Paper numbers (1, 2, 3...) to cite in the text, e.g. [1].
     combined["No."] = range(1, len(combined) + 1)
-    combined = combined[["No."] + [c for c in combined.columns if c != "No."]]
-    return combined
+    order = ["No.", "Title", "Authors", "Year", "Journal", *CITATION_FIELDS]
+    order = [c for c in order if c in combined.columns]
+    rest = [c for c in combined.columns if c not in order and c != "Source_file"]
+    tail = ["Source_file"] if "Source_file" in combined.columns else []
+    return combined[order + rest + tail]
 
 
 def _process_uploads(items, cfg):
@@ -493,12 +512,15 @@ def _process_uploads(items, cfg):
                     )
                     continue
 
-                row = {field: clean_text(fields.get(field, "")) for field in FIELDS}
+                row = {
+                    field: clean_text(str(fields.get(field) or ""))
+                    for field in FIELDS + CITATION_FIELDS
+                }
                 metadata = item.get("metadata") or {}
-                for field in ("Title", "Authors", "Year", "Journal"):
+                for field in ("Title", "Authors", "Year", "Journal", *CITATION_FIELDS):
                     value = metadata.get(field)
                     if (
-                        field in FIELDS
+                        (field in FIELDS or field in CITATION_FIELDS)
                         and value is not None
                         and str(value).strip()
                     ):
@@ -1597,6 +1619,10 @@ def _render_zotero_controls(cfg):
                     "Authors": _format_zotero_authors(data.get("creators")),
                     "Year": _zotero_year(item),
                     "Journal": _zotero_publication(data),
+                    "Volume": str(data.get("volume") or "").strip(),
+                    "Issue": str(data.get("issue") or "").strip(),
+                    "Pages": str(data.get("pages") or "").strip(),
+                    "DOI": normalise_doi(data.get("DOI")),
                 }
             imports.append(
                 {
@@ -1800,6 +1826,12 @@ def _render_mendeley_controls(cfg):
                     else ""
                 ),
                 "Journal": str(document.get("source") or "").strip(),
+                "Volume": str(document.get("volume") or "").strip(),
+                "Issue": str(document.get("issue") or "").strip(),
+                "Pages": str(document.get("pages") or "").strip(),
+                "DOI": normalise_doi(
+                    (document.get("identifiers") or {}).get("doi")
+                ),
             }
             items.append(
                 {
@@ -2621,6 +2653,10 @@ EXCEL_WIDTHS = {
     "Authors": 28,
     "Year": 8,
     "Journal": 28,
+    "Volume": 9,
+    "Issue": 8,
+    "Pages": 10,
+    "DOI": 26,
     "Methodology": 55,
     "Results": 55,
     "Limitations": 55,
@@ -2665,32 +2701,6 @@ BIBTEX_ESCAPES = {
 }
 
 
-def _known_value(row, field) -> str:
-    """A matrix value, or '' when it is missing or marked unknown."""
-    value = row.get(field)
-    if value is None or pd.isna(value):
-        return ""
-    text = str(value).strip()
-    if not text or text.lower() == "nan" or text.lower().startswith("unknown"):
-        return ""
-    return text
-
-
-def _split_authors(authors: str):
-    """'Last, F.; Last, F.' or 'F. Last, F. Last and F. Last' -> names."""
-    if ";" in authors:
-        return [part.strip() for part in authors.split(";") if part.strip()]
-    names = []
-    for part in re.split(r"\s+and\s+|,\s*", authors):
-        part = part.strip()
-        # "Vaswani, A." splits into "Vaswani" + "A."; glue initials back on.
-        if names and re.fullmatch(r"(?:[A-Z]\.?[\s-]*)+", part):
-            names[-1] = f"{names[-1]}, {part}"
-        elif part:
-            names.append(part)
-    return names
-
-
 def _ascii_letters(text: str) -> str:
     return re.sub(r"[^a-z]", "", text.encode("ascii", "ignore").decode().lower())
 
@@ -2707,7 +2717,8 @@ def _bibtex_key(names, year, title, row_number) -> str:
 
 
 def _matrix_to_bibtex(df) -> str:
-    """One BibTeX entry per paper from Title/Authors/Year/Journal only.
+    """One BibTeX entry per paper from its title, authors, year and journal
+    details (volume, issue, pages, DOI).
 
     Missing or 'unknown' values are left out, never guessed.
     """
@@ -2730,6 +2741,10 @@ def _matrix_to_bibtex(df) -> str:
             ("author", " and ".join(names)),
             ("year", year),
             ("journal", journal),
+            ("volume", _known_value(row, "Volume")),
+            ("number", _known_value(row, "Issue")),
+            ("pages", re.sub(r"\s*[-–—]+\s*", "--", _known_value(row, "Pages"))),
+            ("doi", normalise_doi(_known_value(row, "DOI"))),
         ]
         body = [
             f"  {name} = {{{''.join(BIBTEX_ESCAPES.get(c, c) for c in value)}}}"
@@ -2814,6 +2829,10 @@ def _render_matrix(df):
         "Research Gap": "large",
         "Authors": "medium",
         "Journal": "medium",
+        "Volume": "small",
+        "Issue": "small",
+        "Pages": "small",
+        "DOI": "medium",
         "Year": "small",
         "Source_file": "small",
     }
@@ -2861,7 +2880,7 @@ def _render_matrix(df):
         "journal, so check them against the PDF."
     )
 
-    csv_col, excel_col, bib_col = st.columns(3)
+    csv_col, excel_col, bib_col, apa_col = st.columns(4)
     with csv_col:
         st.download_button(
             "CSV",
@@ -2895,10 +2914,50 @@ def _render_matrix(df):
             width="stretch",
             help="Download references as a .bib file",
         )
+    apa_rows = [row.to_dict() for _, row in df.iterrows()]
+    with apa_col:
+        st.download_button(
+            "APA (Word)",
+            data=_apa_to_docx(apa_rows),
+            file_name="apa7_references.docx",
+            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            icon=":material/menu_book:",
+            on_click="ignore",
+            width="stretch",
+            help="Download an APA 7 reference list as a Word document",
+        )
     st.caption(
         "The .bib file imports into Zotero, Mendeley or LaTeX. Missing "
         "details are left out, so check each entry."
     )
+
+    with st.expander("APA 7 references", icon=":material/menu_book:"):
+        st.markdown("**In-text citations**")
+        st.dataframe(
+            pd.DataFrame(
+                {
+                    "No.": [row.get("No.", "") for row in apa_rows],
+                    "In-text citation": [_apa_in_text(row) for row in apa_rows],
+                    "Title": [str(row.get("Title", "")) for row in apa_rows],
+                }
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+        st.markdown("**Reference list** (A–Z, copy with the button at the top right)")
+        st.code(
+            "\n\n".join(_plain_apa_reference(row) for row in _apa_sorted_rows(apa_rows)),
+            language=None,
+            wrap_lines=True,
+        )
+        st.caption(
+            "Built from the table above: fix a cell (for example Volume, "
+            "Pages or DOI) and the references update. Details come from the "
+            "paper or your Mendeley/Zotero library, so check each one. APA "
+            "wants article titles in sentence case; titles are kept as "
+            "printed, so change the capitals yourself if needed. The Word "
+            "file has italics and hanging indents; the copied text does not."
+        )
 
     session_titles = {
         str(row.get("Source_file", "")): str(row.get("Title", ""))
