@@ -220,6 +220,10 @@ _OPPOSITE_SETS = (
     ({"early"}, {"late"}),
     ({"urban"}, {"rural"}),
     ({"public"}, {"private"}),
+    ({"small", "smaller", "smallest"}, {"large", "larger", "largest"}),
+    ({"cheap", "cheaper", "cheapest", "inexpensive"},
+     {"expensive", "costly", "costlier"}),
+    ({"simple", "simpler"}, {"complex", "complicated"}),
 )
 
 
@@ -470,6 +474,7 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
         or not _polarity_ok(statement, best)
         or not _opposites_ok(statement, best)
         or not _certainty_ok(statement, best)
+        or not _negated_sibling_ok(statement, words, best, source_text)
     ):
         return False
     # Superlatives ("best", "all") and names ("Adam", "CIFAR-10") must be
@@ -481,17 +486,34 @@ def _closest_sentence(words: set, source_text: str) -> str | None:
     """The source clause sharing most words with the statement: 'reduced
     mortality but did not change readmissions' is two clauses."""
     best, best_score = None, 0
-    clauses = [
-        part.strip()
-        for sentence in _split_sentences(re.sub(r"\s+", " ", source_text))
-        for part in re.split(r",?\s(?:while|whereas|but)\s|;\s", sentence)
-        if part.strip()
-    ]
+    clauses = _source_clauses(source_text)
     for sentence in clauses:
         score = len(words & content_words(sentence))
         if score > best_score:
             best, best_score = sentence, score
     return best
+
+
+def _negated_sibling_ok(statement: str, words: set, best: str, source_text: str) -> bool:
+    """'in mice and humans' must not ride on 'in mice but not in humans':
+    a word found only in a negated neighbouring clause is a flip."""
+    if has_negation(statement):
+        return True
+    own = content_words(best)
+    for clause in _source_clauses(source_text):
+        if clause != best and has_negation(clause) and not has_negation(best):
+            if (words & content_words(clause)) - own:
+                return False
+    return True
+
+
+def _source_clauses(source_text: str) -> list[str]:
+    return [
+        part.strip()
+        for sentence in _split_sentences(re.sub(r"\s+", " ", source_text))
+        for part in re.split(r",?\s(?:while|whereas|but)\s|;\s", sentence)
+        if part.strip()
+    ]
 
 
 def _as_text(value, default: str = "unknown") -> str:
