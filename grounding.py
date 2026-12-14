@@ -291,6 +291,9 @@ _CAUSAL = {
     "prevents", "prevent", "prevented", "cures", "cure", "cured",
     "eliminates", "eliminated", "eliminate",
 }
+_EXPLICIT_CAUSAL = {
+    "cause", "causes", "caused", "causing", "causal", "causally", "because",
+}
 _CORRELATIONAL = {
     "associated", "association", "correlated", "correlation", "correlates",
     "linked", "relationship", "related", "co-occurs", "co-occurred",
@@ -306,6 +309,11 @@ def _certainty_ok(statement: str, source_sentence: str) -> bool:
     if src & _HEDGES and not st & _HEDGES:
         return False
     if st & _CAUSAL and not src & _CAUSAL and src & _CORRELATIONAL:
+        return False
+    # Unambiguous causal words must be the paper's own, even when the
+    # source is not explicitly correlational ("scored lower" is not
+    # "scored lower because of ...").
+    if st & _EXPLICIT_CAUSAL and not src & _CAUSAL:
         return False
     return True
 
