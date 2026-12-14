@@ -209,6 +209,32 @@ def _direction_ok(statement: str, source: str) -> bool:
     return True
 
 
+_OPPOSITE_SETS = (
+    ({"man", "men", "male", "males", "boy", "boys"},
+     {"woman", "women", "female", "females", "girl", "girls"}),
+    ({"adult", "adults"},
+     {"child", "children", "adolescent", "adolescents", "infant", "infants"}),
+    ({"young", "younger", "youth"}, {"old", "older", "elderly"}),
+    ({"before", "pre"}, {"after", "post"}),
+    ({"high", "highest"}, {"low", "lowest"}),
+    ({"early"}, {"late"}),
+    ({"urban"}, {"rural"}),
+    ({"public"}, {"private"}),
+)
+
+
+def _opposites_ok(statement: str, source: str) -> bool:
+    """'women' in the claim must not ride on a source that only says
+    'men' (and the same for adults/children, before/after, ...)."""
+    st = set(_WORD.findall(normalise(statement)))
+    src = set(_WORD.findall(normalise(source)))
+    for a, b in _OPPOSITE_SETS:
+        for mine, other in ((a, b), (b, a)):
+            if st & mine and not src & mine and src & other:
+                return False
+    return True
+
+
 _NEGATING_PREFIXES = ("un", "in", "im", "ir", "il", "non", "dis")
 
 
@@ -442,6 +468,7 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
         has_negation(statement) != has_negation(best)
         or not _direction_ok(statement, best)
         or not _polarity_ok(statement, best)
+        or not _opposites_ok(statement, best)
         or not _certainty_ok(statement, best)
     ):
         return False
