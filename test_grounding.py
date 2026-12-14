@@ -611,3 +611,17 @@ def test_near_negators_do_not_flip_into_plain_claims():
         assert not supported(claim, [source]), (claim, source)
     # honest restatements that keep the near-negator still pass
     assert supported("The treatment was rarely effective.", ["The treatment was rarely effective."])
+
+
+def test_opposite_group_word_is_not_supported_by_the_other_group():
+    # "women" must not ride on a source that only says "men"
+    assert not supported("Participants were mostly women.", ["Participants were mostly men."])
+    assert not supported("The scheme helped adults.", ["The scheme helped children."])
+    assert not supported("Scores were measured after training.", ["Scores were measured before training."])
+
+
+def test_opposite_group_words_still_allow_honest_sentences():
+    assert supported("Participants were mostly men.", ["Participants were mostly men."])
+    assert supported(
+        "The scheme helped women.", ["The scheme helped men and women."])
+    assert supported("The scheme helped girls.", ["The scheme helped female pupils and girls."])
