@@ -288,6 +288,8 @@ _CAUSAL = {
     "cause", "causes", "caused", "causing", "causal", "causally", "leads",
     "lead", "led", "results", "resulted", "result", "because", "produces",
     "produced", "drives", "drove", "driven", "triggers", "triggered",
+    "prevents", "prevent", "prevented", "cures", "cure", "cured",
+    "eliminates", "eliminated", "eliminate",
 }
 _CORRELATIONAL = {
     "associated", "association", "correlated", "correlation", "correlates",
@@ -447,13 +449,36 @@ def _numbers_bound(statement: str, source_text: str) -> bool:
     return True
 
 
+_UNIT_NUMBER = re.compile(
+    r"([$€£])?\s?(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)(\s?%|\s?percent\b|\s?per cent\b)?"
+)
+
+
+def _units(text: str) -> set[tuple[str, str]]:
+    """(number, unit) pairs where unit is '%', a currency sign or ''."""
+    found = set()
+    for m in _UNIT_NUMBER.finditer(_strip_cite_noise(text)):
+        unit = "%" if m.group(3) else (m.group(1) or "")
+        found.add((_canon_number(m.group(2)), unit))
+    return found
+
+
+def _units_ok(statement: str, source_text: str) -> bool:
+    """A number the claim gives as a percentage or an amount of money must
+    be printed that way in the source ('5%' cannot ride on '5 million')."""
+    source = _units(source_text)
+    return all(
+        unit == "" or (num, unit) in source for num, unit in _units(statement)
+    )
+
+
 def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> bool:
     """True only if the sources contain the statement's numbers, quoted
     phrases and most of its content words."""
     source_text = " ".join(str(s) for s in sources)
     if not numbers_in(statement) <= numbers_in(source_text):
         return False
-    if not _numbers_bound(statement, source_text):
+    if not _numbers_bound(statement, source_text) or not _units_ok(statement, source_text):
         return False
     source_norm = normalise(source_text)
     for match in _DOUBLE_QUOTE.finditer(statement):

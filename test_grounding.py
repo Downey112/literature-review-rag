@@ -625,3 +625,16 @@ def test_opposite_group_words_still_allow_honest_sentences():
     assert supported(
         "The scheme helped women.", ["The scheme helped men and women."])
     assert supported("The scheme helped girls.", ["The scheme helped female pupils and girls."])
+
+
+def test_causal_verbs_prevents_cures_not_from_correlation():
+    assert not supported("Smoking prevents lung disease.", ["Smoking was linked to lung disease."])
+    assert not supported("The drug cures the infection.", ["The drug was associated with the infection."])
+
+
+def test_percent_and_money_units_must_match_source():
+    assert not supported("Revenue grew 5%.", ["Revenue grew 5 million."])
+    assert not supported("The cost was $5 million.", ["The cost was 5 million yen."])
+    assert supported("Accuracy was 90%.", ["Accuracy was 90 percent."])
+    assert supported("The cost was $5 million.", ["The cost was $5 million."])
+    assert supported("Accuracy of 90%, n = 90.", ["Accuracy was 90%. We tested n = 90 samples."])
