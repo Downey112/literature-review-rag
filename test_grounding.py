@@ -638,3 +638,11 @@ def test_percent_and_money_units_must_match_source():
     assert supported("Accuracy was 90%.", ["Accuracy was 90 percent."])
     assert supported("The cost was $5 million.", ["The cost was $5 million."])
     assert supported("Accuracy of 90%, n = 90.", ["Accuracy was 90%. We tested n = 90 samples."])
+
+
+def test_unit_word_swap_is_not_supported():
+    from grounding import supported
+    assert not supported("Training takes 3 hours on GPUs.", ["Training takes 3 days on GPUs."])
+    assert not supported("The dose was 5 mg.", ["The dose was 5 kg."])
+    assert supported("Training takes 3 days on GPUs.", ["Training takes 3 days on GPUs."])
+    assert supported("Training took 3 day.", ["Training took 3 day."])

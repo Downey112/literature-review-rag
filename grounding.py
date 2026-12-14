@@ -472,6 +472,36 @@ def _units_ok(statement: str, source_text: str) -> bool:
     )
 
 
+_UNIT_WORDS = {
+    "second", "seconds", "minute", "minutes", "hour", "hours", "day", "days",
+    "week", "weeks", "month", "months", "year", "years", "ms", "mg", "kg",
+    "g", "km", "m", "cm", "mm", "gb", "mb", "kb", "tb", "hz", "khz", "mhz",
+    "ghz", "epoch", "epochs", "participants", "patients", "samples",
+}
+_NUMBER_UNIT_WORD = re.compile(
+    r"(?<![\w.])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)\s?([A-Za-z]+)"
+)
+
+
+def _unit_words(text: str) -> dict[str, set[str]]:
+    found: dict[str, set[str]] = {}
+    for m in _NUMBER_UNIT_WORD.finditer(_strip_cite_noise(text)):
+        word = m.group(2).lower()
+        if word in _UNIT_WORDS:
+            found.setdefault(_canon_number(m.group(1)), set()).add(word)
+    return found
+
+
+def _unit_words_ok(statement: str, source_text: str) -> bool:
+    """'3 hours' cannot ride on '3 days': when the source gives a number a
+    unit word, the claim must use one of the source's unit words for it."""
+    source = _unit_words(source_text)
+    return all(
+        num not in source or words & source[num]
+        for num, words in _unit_words(statement).items()
+    )
+
+
 def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> bool:
     """True only if the sources contain the statement's numbers, quoted
     phrases and most of its content words."""
@@ -479,6 +509,8 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
     if not numbers_in(statement) <= numbers_in(source_text):
         return False
     if not _numbers_bound(statement, source_text) or not _units_ok(statement, source_text):
+        return False
+    if not _unit_words_ok(statement, source_text):
         return False
     source_norm = normalise(source_text)
     for match in _DOUBLE_QUOTE.finditer(statement):
