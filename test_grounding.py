@@ -595,3 +595,19 @@ def test_honest_paraphrases_still_pass_polarity():
                      ["The intervention was successful in improving scores."])
     assert supported("Dropout was more than 10 participants.",
                      ["Dropout was more than 10 participants overall."])
+
+
+def test_near_negators_do_not_flip_into_plain_claims():
+    from grounding import supported
+    leaks = [
+        ("The treatment is effective.", "The treatment was rarely effective."),
+        ("Treatment reduced symptoms.", "Treatment barely reduced symptoms."),
+        ("The drug works.", "The drug seldom works."),
+        ("The effect was large.", "The effect was unlikely to be large."),
+        ("The drug works.", "Whether the drug works remains unclear."),
+        ("The treatment works well.", "The treatment hardly works well."),
+    ]
+    for claim, source in leaks:
+        assert not supported(claim, [source]), (claim, source)
+    # honest restatements that keep the near-negator still pass
+    assert supported("The treatment was rarely effective.", ["The treatment was rarely effective."])
