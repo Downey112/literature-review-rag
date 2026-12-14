@@ -646,3 +646,12 @@ def test_unit_word_swap_is_not_supported():
     assert not supported("The dose was 5 mg.", ["The dose was 5 kg."])
     assert supported("Training takes 3 days on GPUs.", ["Training takes 3 days on GPUs."])
     assert supported("Training took 3 day.", ["Training took 3 day."])
+
+
+def test_causal_word_not_added_to_plain_source():
+    from grounding import supported as _sup
+    src = "Students who slept less scored lower on the exam."
+    assert not _sup("Students who slept less scored lower because of sleep loss.", [src])
+    assert not _sup("Sleeping less caused lower exam scores.", [src])
+    assert _sup("Sleep loss caused lower exam scores.",
+                ["Sleep loss caused lower exam scores in the sample."])
