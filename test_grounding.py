@@ -735,3 +735,12 @@ def test_number_label_and_direction_swaps_are_rejected(claim, source):
 ])
 def test_honest_number_label_and_direction_still_supported(claim, source):
     assert supported(claim, [source])
+
+
+def test_above_below_and_time_units_are_not_interchangeable():
+    # Found by adversarial probes: these used to be accepted.
+    assert not supported("The error rate is below 5%.", ["The error rate is above 5%."])
+    assert not supported("The effect lasted a year.", ["The effect lasted a week."])
+    assert not supported("Follow-up was 6 months.", ["Follow-up was 6 weeks."])
+    assert supported("The error rate is below 5%.", ["The error rate is below 5%."])
+    assert supported("The effect lasted a year.", ["The effect lasted a year."])
