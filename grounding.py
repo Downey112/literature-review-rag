@@ -559,8 +559,11 @@ def _unit_words_ok(statement: str, source_text: str) -> bool:
     """'3 hours' cannot ride on '3 days': when the source gives a number a
     unit word, the claim must use one of the source's unit words for it."""
     source = _unit_words(source_text)
+    source_units = _units(source_text)
     return all(
-        num not in source or words & source[num]
+        words & source[num] if num in source
+        # '30 mg' cannot ride on '30%': the source only has it as a percentage
+        else not ((num, "%") in source_units and (num, "") not in source_units)
         for num, words in _unit_words(statement).items()
     )
 
