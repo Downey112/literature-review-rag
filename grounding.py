@@ -224,6 +224,9 @@ _OPPOSITE_SETS = (
     ({"cheap", "cheaper", "cheapest", "inexpensive"},
      {"expensive", "costly", "costlier"}),
     ({"simple", "simpler"}, {"complex", "complicated"}),
+    ({"few", "fewer", "minority"}, {"most", "many", "majority"}),
+    ({"placebo"}, {"drug", "treatment", "intervention"}),
+    ({"recall", "sensitivity"}, {"precision"}),
 )
 
 
