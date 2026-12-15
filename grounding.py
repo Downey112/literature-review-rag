@@ -252,9 +252,11 @@ def _polarity_ok(statement: str, source: str) -> bool:
     src = set(_WORD.findall(normalise(source)))
     for word in st - src:
         for prefix in _NEGATING_PREFIXES:
-            if len(word) - len(prefix) >= 5 and word.startswith(prefix) and word[len(prefix):] in src:
+            # "un" is a safe negator even on short stems (safe/unsafe)
+            floor = 4 if prefix == "un" and word != "unless" else 5
+            if len(word) - len(prefix) >= floor and word.startswith(prefix) and word[len(prefix):] in src:
                 return False
-            if len(word) >= 5 and prefix + word in src:
+            if len(word) >= floor and prefix + word in src:
                 return False
     return True
 
@@ -298,6 +300,7 @@ _EXPLICIT_CAUSAL = {
     "cause", "causes", "caused", "causing", "causal", "causally", "because",
 }
 _CORRELATIONAL = {
+    "followed", "coincided", "accompanied",
     "associated", "association", "correlated", "correlation", "correlates",
     "linked", "relationship", "related", "co-occurs", "co-occurred",
 }
