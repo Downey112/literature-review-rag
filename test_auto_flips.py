@@ -9,12 +9,19 @@ FALSE = [
     ("The approach is cheaper than the baseline.",
      "The approach is more expensive than the baseline."),
     ("The task is simple for the model.", "The task is complex for the model."),
+    ("Drug X is safe for children.", "Drug X is unsafe for children."),
+    ("The scheme is fair to all groups.", "The scheme is unfair to all groups."),
+    ("The tax cut led to growth.", "The tax cut was followed by growth."),
+    ("The programme caused improvement.", "The programme coincided with improvement."),
 ]
 TRUE = [
     ("The effect was observed in mice.", "The effect was observed in mice but not in humans."),
     ("The method works on small datasets.", "The method works well on small datasets."),
     ("The approach is cheaper than the baseline.", "The approach is cheaper than the baseline."),
     ("The drug reduced mortality.", "The drug reduced mortality but did not change readmissions."),
+    ("Drug X is safe for children.", "Drug X is safe for children and adults."),
+    ("Growth followed the tax cut.", "The tax cut was followed by growth."),
+    ("Nothing changes unless funding rises.", "Nothing changes unless funding rises."),
 ]
 
 
