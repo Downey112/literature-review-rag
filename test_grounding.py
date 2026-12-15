@@ -702,3 +702,10 @@ class SwapAndNegatedSignificanceTests(unittest.TestCase):
     def test_honest_kept(self):
         for statement, source in self.HONEST:
             self.assertTrue(supported(statement, [source]), statement)
+
+
+def test_unit_word_cannot_ride_on_percentage():
+    # "30 mg" is not "30%": the source only gives the number as a percentage.
+    assert not supported("Mortality fell by 30 mg.", ["Mortality fell by 30%."])
+    assert supported("Mortality fell by 30%.", ["Mortality fell by 30%."])
+    assert supported("Mortality fell by 30 mg.", ["Mortality fell by 30 mg."])
