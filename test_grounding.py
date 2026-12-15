@@ -2,6 +2,8 @@
 
 import unittest
 
+import pytest
+
 from grounding import (
     NO_ANSWER,
     NOT_FOUND,
@@ -709,3 +711,27 @@ def test_unit_word_cannot_ride_on_percentage():
     assert not supported("Mortality fell by 30 mg.", ["Mortality fell by 30%."])
     assert supported("Mortality fell by 30%.", ["Mortality fell by 30%."])
     assert supported("Mortality fell by 30 mg.", ["Mortality fell by 30 mg."])
+
+
+# --- number-bound split labels and direction (auto probe round) -----------
+
+@pytest.mark.parametrize("claim,source", [
+    ("The model achieved 92% accuracy on the test set.",
+     "The model achieved 92% accuracy on the training set and 80% on the test set."),
+    ("Accuracy improved by 5% and recall dropped.",
+     "Accuracy dropped by 5% and recall improved."),
+    ("The study found a 30% increase in sales.",
+     "The study found a 30% decrease in costs and an increase in sales."),
+])
+def test_number_label_and_direction_swaps_are_rejected(claim, source):
+    assert not supported(claim, [source])
+
+
+@pytest.mark.parametrize("claim,source", [
+    ("The model achieved 92% on the training set.",
+     "The model achieved 92% on the training set and 80% on the test set."),
+    ("Accuracy dropped by 5%.", "Accuracy dropped by 5% and recall improved."),
+    ("Sales increased by 30%.", "Sales increased by 30%."),
+])
+def test_honest_number_label_and_direction_still_supported(claim, source):
+    assert supported(claim, [source])
