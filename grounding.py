@@ -230,6 +230,42 @@ _OPPOSITE_SETS = (
 )
 
 
+_CORE_UP = _UP - {"positive", "positively", "more", "rise", "rises", "gain", "gains"}
+_CORE_DOWN = _DOWN - {"loss", "losses", "lost", "negative", "negatively", "less", "fall", "falls", "drop", "drops"}
+
+
+def _verb_direction_ok(statement: str, source: str) -> bool:
+    """'Loss decreased' must not ride on 'Loss increased': the noun 'loss'
+    counts as a down word, so check unambiguous verbs/adjectives alone."""
+    words = set(_WORD.findall(normalise(statement)))
+    src = set(_WORD.findall(normalise(source)))
+    if words & _CORE_UP and not words & _CORE_DOWN and src & _CORE_DOWN and not src & _CORE_UP:
+        return False
+    if words & _CORE_DOWN and not words & _CORE_UP and src & _CORE_UP and not src & _CORE_DOWN:
+        return False
+    return True
+
+
+_COMPARATOR = re.compile(r"\b(?:outperform\w*|beat|beats|exceed\w*|surpass\w*|than)\b")
+
+
+def _roles_ok(statement: str, source: str) -> bool:
+    """'A outperformed B' must not ride on 'B outperformed A': the words
+    on each side of the comparison must not have swapped sides."""
+    def sides(text):
+        norm = normalise(text)
+        m = _COMPARATOR.search(norm)
+        if not m:
+            return None
+        return set(_WORD.findall(norm[:m.start()])), set(_WORD.findall(norm[m.end():]))
+    a, b = sides(statement), sides(source)
+    if not a or not b:
+        return True
+    left, right = a[0] - a[1], a[1] - a[0]
+    src_left, src_right = b[0] - b[1], b[1] - b[0]
+    return not (left & src_right and right & src_left)
+
+
 def _opposites_ok(statement: str, source: str) -> bool:
     """'women' in the claim must not ride on a source that only says
     'men' (and the same for adults/children, before/after, ...)."""
@@ -277,10 +313,23 @@ def _strong_ok(statement: str, source_text: str) -> bool:
         return True
     source_words = set(_WORD.findall(normalise(source_text)))
     # "significant" may stand for the paper's "significance"
-    return all(
+    if not all(
         w in source_words or (len(w) >= 8 and any(o.startswith(w[:8]) for o in source_words))
         for w in strong
-    )
+    ):
+        return False
+    # ... and must not come only from a negated clause ("reduced pain,
+    # but the difference was not significant").
+    if has_negation(statement):
+        return True
+    clauses = _source_clauses(source_text)
+    for w in strong - {"only", "first", "least"}:
+        stem = w[:8] if len(w) >= 8 else w
+        hits = [c for c in clauses if any(x.startswith(stem) if len(w) >= 8 else x == w
+                                          for x in _WORD.findall(normalise(c)))]
+        if hits and all(has_negation(c) for c in hits):
+            return False
+    return True
 
 
 _HEDGES = {
@@ -542,6 +591,8 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
     if best is not None and (
         has_negation(statement) != has_negation(best)
         or not _direction_ok(statement, best)
+        or not _verb_direction_ok(statement, best)
+        or not _roles_ok(statement, best)
         or not _polarity_ok(statement, best)
         or not _opposites_ok(statement, best)
         or not _certainty_ok(statement, best)

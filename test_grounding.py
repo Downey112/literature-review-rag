@@ -677,3 +677,28 @@ def test_swapped_quantifier_arm_or_metric_is_not_supported(statement, source):
 ])
 def test_honest_quantifier_arm_or_metric_still_supported(statement, source):
     assert supported(statement, [source])
+
+
+class SwapAndNegatedSignificanceTests(unittest.TestCase):
+    LEAKS = [
+        ("The treatment significantly reduced pain.",
+         "The treatment reduced pain, but the difference was not significant."),
+        ("Drug A is more effective than drug B.", "Drug B is more effective than drug A."),
+        ("BERT outperformed GPT.", "GPT outperformed BERT."),
+        ("Loss decreased by 5 points.", "Loss increased by 5 points."),
+    ]
+    HONEST = [
+        ("BERT outperformed GPT.", "In our tests BERT outperformed GPT."),
+        ("Drug A is more effective than drug B.", "Drug A is more effective than drug B."),
+        ("Loss decreased by 5 points.", "Loss decreased by 5 points after training."),
+        ("The treatment significantly reduced pain.",
+         "The treatment significantly reduced pain."),
+    ]
+
+    def test_leaks_rejected(self):
+        for statement, source in self.LEAKS:
+            self.assertFalse(supported(statement, [source]), statement)
+
+    def test_honest_kept(self):
+        for statement, source in self.HONEST:
+            self.assertTrue(supported(statement, [source]), statement)
