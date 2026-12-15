@@ -655,3 +655,25 @@ def test_causal_word_not_added_to_plain_source():
     assert not _sup("Sleeping less caused lower exam scores.", [src])
     assert _sup("Sleep loss caused lower exam scores.",
                 ["Sleep loss caused lower exam scores in the sample."])
+
+
+# --- swapped quantifier / arm / metric probes (auto run) ---
+import pytest as _pytest
+
+
+@_pytest.mark.parametrize("statement, source", [
+    ("Few participants improved after treatment.", "Most participants improved after treatment."),
+    ("The model reached 95% recall on the test set.", "The model reached 95% precision on the test set."),
+    ("Participants who received the placebo improved.", "Participants who received the drug improved."),
+])
+def test_swapped_quantifier_arm_or_metric_is_not_supported(statement, source):
+    assert not supported(statement, [source])
+
+
+@_pytest.mark.parametrize("statement, source", [
+    ("Most participants improved after treatment.", "Most participants improved after treatment."),
+    ("The model reached 95% recall on the test set.", "The model reached 95% recall and 90% precision on the test set."),
+    ("Participants who received the placebo improved.", "Participants who received the placebo or the drug improved."),
+])
+def test_honest_quantifier_arm_or_metric_still_supported(statement, source):
+    assert supported(statement, [source])
