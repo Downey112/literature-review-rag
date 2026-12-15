@@ -195,7 +195,8 @@ _DOWN = _forms(
     "underperform", "weaken", "shrink", "hurt", "harm", "degrade", "impair",
     "slow", "lose",
 ) | {"worse", "smaller", "fewer", "slower", "weaker", "loss",
-     "losses", "fell", "fallen", "lost", "negative", "negatively", "less"}
+     "losses", "fell", "fallen", "lost", "negative", "negatively", "less",
+     "dropped", "dropping"}  # _forms cannot build doubled-consonant forms
 
 
 def _direction_ok(statement: str, source: str) -> bool:
@@ -497,6 +498,68 @@ def _anchors_by_number(text: str) -> dict[str, set[str]]:
     return anchors
 
 
+def _trailing_anchors(text: str) -> dict[str, set[str]]:
+    """{number -> words after it in its clause}: '92% accuracy on the test
+    set' binds 'test' to 92."""
+    anchors: dict[str, set[str]] = {}
+    real = numbers_in(text)
+    for clause in _clauses(_strip_cite_noise(_MATH.sub(" ", str(text)))):
+        current = None
+        for token in _BINDING_TOKEN.findall(clause):
+            if _IS_NUMBER.match(token):
+                number = _canon_number(token)
+                current = number if number in real else None
+            elif current is not None:
+                anchors.setdefault(current, set()).update(_anchor_words(token))
+    return anchors
+
+
+_SPLIT_LABELS = {"train", "training", "test", "testing", "validation", "val", "dev",
+                 "development", "holdout", "baseline", "control", "treatment"}
+
+
+def _trailing_bound(statement: str, source_text: str) -> bool:
+    """'92% on the test set' cannot ride on '92% on the training set and
+    80% on the test set': a split label (test, training, control...) the
+    claim puts after a number must not be missing there while the paper
+    gives that number a different label."""
+    src_pre, src_post = _anchors_by_number(source_text), _trailing_anchors(source_text)
+    for number, anchors in _trailing_anchors(statement).items():
+        near = src_pre.get(number, set()) | src_post.get(number, set())
+        if not near & _SPLIT_LABELS:
+            continue
+        if (anchors & _SPLIT_LABELS) and not anchors & near & _SPLIT_LABELS:
+            return False
+    return True
+
+
+def _number_clause_dirs(text: str) -> dict[str, list[tuple[bool, bool]]]:
+    """{number -> [(has up word, has down word)] for each clause holding it}."""
+    out: dict[str, list[tuple[bool, bool]]] = {}
+    real = numbers_in(text)
+    for clause in _clauses(_strip_cite_noise(_MATH.sub(" ", str(text)))):
+        words = set(_WORD.findall(normalise(clause)))
+        flags = (bool(words & _UP), bool(words & _DOWN))
+        for token in _BINDING_TOKEN.findall(clause):
+            if _IS_NUMBER.match(token) and _canon_number(token) in real:
+                out.setdefault(_canon_number(token), []).append(flags)
+    return out
+
+
+def _number_direction_ok(statement: str, source_text: str) -> bool:
+    """'improved by 5%' cannot ride on 'dropped by 5%': around the same
+    number the claim and the paper must not point opposite ways."""
+    source = _number_clause_dirs(source_text)
+    for number, clauses in _number_clause_dirs(statement).items():
+        for up, down in clauses:
+            if up == down:
+                continue
+            theirs = source.get(number, [])
+            if theirs and all((d and not u) if up else (u and not d) for u, d in theirs):
+                return False
+    return True
+
+
 def _numbers_bound(statement: str, source_text: str) -> bool:
     """False when a word the claim ties to a number is tied to a different
     number (and not to that one) in the source: 'the model reached 80.2'
@@ -575,6 +638,8 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
     if not numbers_in(statement) <= numbers_in(source_text):
         return False
     if not _numbers_bound(statement, source_text) or not _units_ok(statement, source_text):
+        return False
+    if not _trailing_bound(statement, source_text) or not _number_direction_ok(statement, source_text):
         return False
     if not _unit_words_ok(statement, source_text):
         return False
