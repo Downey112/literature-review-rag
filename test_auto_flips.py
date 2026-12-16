@@ -37,3 +37,17 @@ def test_flipped_claims_rejected(statement, source):
 @pytest.mark.parametrize("statement,source", TRUE)
 def test_honest_claims_kept(statement, source):
     assert supported(statement, [source])
+
+
+def test_excluded_group_not_presented_as_participants():
+    from grounding import supported
+    source = "Participants were adults; children aged 5 to 8 were excluded."
+    assert not supported("Participants were children aged 5 to 8.", [source])
+    assert not supported("Children aged 5 to 8 took part in the study.", [source])
+
+
+def test_exclusion_stated_faithfully_still_supported():
+    from grounding import supported
+    source = "Participants were adults; children aged 5 to 8 were excluded."
+    assert supported("Children aged 5 to 8 were excluded.", [source])
+    assert supported("Participants were adults.", [source])
