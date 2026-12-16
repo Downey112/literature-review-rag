@@ -397,6 +397,20 @@ def _certainty_ok(statement: str, source_sentence: str) -> bool:
     return True
 
 
+_SCOPE = re.compile(
+    r"\b(?:in[- ]vitro|in[- ]silico|in[- ]vivo|in (?:mice|rats|animals|simulations?|cell cultures?)"
+    r"|(?:mouse|rat|animal|simulated|preliminary|pilot)(?= (?:model|study|data|trial|experiment|results?)))\b"
+)
+
+
+def _scope_ok(statement: str, source_sentence: str) -> bool:
+    """'effective in vitro' or 'in mice' must keep its setting: dropping it
+    turns a lab or animal result into a general claim."""
+    have = {m.group(0).replace("-", " ") for m in _SCOPE.finditer(normalise(statement))}
+    need = {m.group(0).replace("-", " ") for m in _SCOPE.finditer(normalise(source_sentence))}
+    return need <= have
+
+
 def _makes_claim(text: str) -> bool:
     """Negation, direction or superlative words: the text asserts something."""
     words = set(_WORD.findall(normalise(text)))
@@ -746,6 +760,7 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
         or not _polarity_ok(statement, best)
         or not _opposites_ok(statement, best)
         or not _certainty_ok(statement, best)
+        or not _scope_ok(statement, best)
         or not _negated_sibling_ok(statement, words, best, source_text)
     ):
         return False
