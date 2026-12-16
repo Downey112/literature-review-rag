@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import unittest
 from typing import Any
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -42,7 +43,7 @@ class ExtractLockTests(unittest.TestCase):
     def test_current_lock_passes(self):
         extract.build()
         self.assertEqual({p.name for p in self.output.iterdir()},
-                         {*extract.WHOLE, 'matrix_exports.py', 'build_constants.py'})
+                         {*extract.WHOLE, *(entry[0] for entry in extract.MODULES)})
 
     def test_changed_whole_source_fails(self):
         source = self.root / 'apa.py'
@@ -65,6 +66,42 @@ class ExtractLockTests(unittest.TestCase):
         del lines[node.lineno - 1:node.end_lineno]
         source.write_text(''.join(lines), encoding='utf-8')
         self.assert_rejected('Missing names')
+
+    def test_nested_missing_global_rejected(self):
+        text = 'def outer():\n    def inner():\n        return missing_dependency()\n    return inner()\n'
+        with self.assertRaisesRegex(RuntimeError, 'missing_dependency'):
+            extract.verify_globals(text, 'nested.py')
+
+    def test_generated_drift_rejected_without_rewrite(self):
+        extract.build()
+        extract.build(check=True)
+        generated = self.output / 'app_helpers.py'
+        generated.write_bytes(generated.read_bytes() + b'\n# unwanted hand edit\n')
+        changed = generated.read_bytes()
+        with self.assertRaisesRegex(RuntimeError, 'Generated output drift'):
+            extract.build(check=True)
+        self.assertEqual(generated.read_bytes(), changed)
+
+    def test_whole_file_lf_crlf_equivalence(self):
+        source = self.root / 'apa.py'
+        canonical = source.read_bytes().replace(b'\r\n', b'\n')
+        locks = []
+        for data in (canonical, canonical.replace(b'\n', b'\r\n')):
+            source.write_bytes(data)
+            locks.append(extract.collect()[0])
+            extract.build()
+            extract.build(check=True)
+            self.assertEqual((self.output / 'apa.py').read_bytes(), canonical)
+        self.assertEqual(locks[0], locks[1])
+
+    def test_invalid_dependency_fails_before_any_write_or_lock_init(self):
+        original_lock = (self.root / 'web/build/manifest.json').read_bytes()
+        bad = ('bad.py', 'streamlit_app.py', extract.MATRIX_EXPORTS, 'missing_dependency()\n')
+        with patch.object(extract, 'MODULES', extract.MODULES + (bad,)):
+            with self.assertRaisesRegex(RuntimeError, 'missing_dependency'):
+                extract.build(initialize=True)
+        self.assertFalse(self.output.exists())
+        self.assertEqual((self.root / 'web/build/manifest.json').read_bytes(), original_lock)
 
 
 if __name__ == '__main__':

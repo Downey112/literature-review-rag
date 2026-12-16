@@ -1,0 +1,2 @@
+web/public/python/*.py text eol=lf
+web/build/manifest.json text eol=lf
