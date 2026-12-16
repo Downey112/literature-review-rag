@@ -39,6 +39,8 @@ jobs:
           tar -xzf "$RUNNER_TEMP/rapidfuzz.tar.gz" -C "$RUNNER_TEMP/rapidfuzz-src" --strip-components=1
       - name: Install cross-build environment
         id: emsdk
+        env:
+          PYODIDE_CROSS_BUILD_ENV_METADATA_URL: https://pyodide.github.io/pyodide/api/v2/pyodide-cross-build-environments.json
         run: |
           set -euo pipefail
           python -m pip install 'pyodide-build==0.30.0'
