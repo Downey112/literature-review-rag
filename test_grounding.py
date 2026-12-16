@@ -764,3 +764,28 @@ def test_metric_swap_and_certainty_verbs_are_rejected(claim, source):
 def test_honest_metric_and_certainty_claims_still_supported(claim, source):
     from grounding import supported
     assert supported(claim, [source])
+
+
+@pytest.mark.parametrize("claim,source", [
+    ("Trained on 1 million images.", "Trained on 1 billion images."),
+    ("The algorithm runs in linear time.", "The algorithm runs in quadratic time."),
+    ("The effect persisted after 12 months.", "The effect disappeared after 12 months."),
+    ("Participants were randomly assigned to groups.", "Participants were assigned to groups by convenience."),
+    ("Dropout was higher in the control group.", "Dropout was higher in the treatment group."),
+    ("Sleep deprivation impairs memory in rats.", "Sleep deprivation impairs memory in humans."),
+    ("Researchers discovered that X causes Y.", "Researchers hypothesised that X causes Y."),
+])
+def test_scale_scope_and_status_swaps_are_rejected(claim, source):
+    from grounding import supported
+    assert not supported(claim, [source])
+
+
+@pytest.mark.parametrize("claim,source", [
+    ("Trained on 1 million images.", "Trained on 1 million images."),
+    ("The algorithm runs in linear time.", "The algorithm runs in linear time in practice."),
+    ("The effect persisted after 12 months.", "The effect persisted after 12 months."),
+    ("Dropout was higher in the control group.", "Dropout was higher in the control group."),
+])
+def test_honest_scale_and_scope_claims_still_supported(claim, source):
+    from grounding import supported
+    assert supported(claim, [source])

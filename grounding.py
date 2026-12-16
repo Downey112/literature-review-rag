@@ -235,6 +235,19 @@ _OPPOSITE_SETS = (
     ({"week", "weeks"}, {"month", "months"}),
     ({"week", "weeks"}, {"year", "years"}),
     ({"month", "months"}, {"year", "years"}),
+    ({"thousand", "thousands"}, {"million", "millions"}),
+    ({"thousand", "thousands"}, {"billion", "billions"}),
+    ({"million", "millions"}, {"billion", "billions"}),
+    ({"linear", "logarithmic"}, {"quadratic", "exponential", "cubic"}),
+    ({"control"}, {"treatment", "treated", "intervention", "experimental"}),
+    ({"random", "randomly", "randomised", "randomized"},
+     {"convenience", "nonrandom", "nonrandomised", "nonrandomized"}),
+    ({"human", "humans"}, {"rat", "rats", "mice", "mouse", "monkeys", "animals"}),
+    ({"teacher", "teachers"}, {"student", "students", "pupils"}),
+    ({"persisted", "persist", "persists", "persisting", "sustained", "lasted"},
+     {"disappeared", "vanished", "faded", "vanish", "disappear", "disappears"}),
+    ({"discovered", "demonstrated", "proved", "confirmed"},
+     {"hypothesised", "hypothesized", "speculated", "conjectured", "hypothesis"}),
 )
 
 
