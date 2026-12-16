@@ -621,6 +621,22 @@ def _units_ok(statement: str, source_text: str) -> bool:
     )
 
 
+_POINTS = re.compile(
+    r"(?<![\w.])(\d+(?:\.\d+)?|\.\d+)\s?(?:percentage[ -]points?|percent(?:age)? points?|pp|points?)\b",
+    re.I,
+)
+
+
+def _points_ok(statement: str, source_text: str) -> bool:
+    """'improved by 5 points' cannot ride on 'improved by 5%': a relative
+    gain and a gain in percentage points are different claims."""
+    claimed = {_canon_number(n) for n in _POINTS.findall(_strip_cite_noise(statement))}
+    if not claimed:
+        return True
+    have = {_canon_number(n) for n in _POINTS.findall(_strip_cite_noise(source_text))}
+    return all(n in have or (n, "%") not in _units(source_text) for n in claimed)
+
+
 _UNIT_WORDS = {
     "second", "seconds", "minute", "minutes", "hour", "hours", "day", "days",
     "week", "weeks", "month", "months", "year", "years", "ms", "mg", "kg",
@@ -706,6 +722,8 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
     if not _trailing_bound(statement, source_text) or not _number_direction_ok(statement, source_text):
         return False
     if not _unit_words_ok(statement, source_text) or not _metrics_ok(statement, source_text):
+        return False
+    if not _points_ok(statement, source_text):
         return False
     source_norm = normalise(source_text)
     for match in _DOUBLE_QUOTE.finditer(statement):
