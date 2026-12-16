@@ -1,0 +1,15 @@
+{
+  "components": {
+    "apa.py": "f8d52f250e049653454568f4df7d00749c3bf9d27ffd5d09035e9fac073775ed",
+    "saved_matrix.py": "6a90015dd4265253c2c50e3b463c48edc31f55ceb8799509444ac5ca29b35708",
+    "grounding.py": "d67c273bdb8b48d2ad430f2dbb43e02636393551b64e41656d55fd9c1367e584",
+    "checks.py": "ee4e6757cd26a60c62b5896681beeb6b42508f66b20b59439e610db5cc93dbcd",
+    "citations.py": "0abe522188b0defda77c7437718292b878ddb541c3b1d3d29915e6ae006de2e7",
+    "streamlit_app.py::EXCEL_WIDTHS": "71b768d2dadf65d678a47eb667946452c6b7e137427b2058c263cb1fb87a5108",
+    "streamlit_app.py::_literal_cells": "0e2b13cf853d7a5fd8ae248688b62e6cd109574e4f5a11155cea379bdda4fd34",
+    "streamlit_app.py::_matrix_to_excel": "142e31d6a74ed797f92f8265b2b0b898b4670b253ac3d3df0be761d439cb3dc7",
+    "build_matrix.py::FIELDS": "c8ac1dd8f36fc83402b44edc15afe575a072e035530651acec95a76eaeb893bc",
+    "build_matrix.py::CITATION_FIELDS": "46df45f6be05e79c4d21778f653f1ec904ec74bac7757b6c02ee32a40e36b05f",
+    "build_matrix.py::EXTRACTION_PROMPT": "13eb791625d429fad5ce42efcc146b4d57565d83489b25f8d73a79c5ab851be7"
+  }
+}
