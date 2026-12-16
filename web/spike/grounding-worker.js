@@ -4,14 +4,14 @@ self.onmessage=async({data})=>{
  const progress=()=>self.postMessage({progress:true,stage});
  try{
   const base=new URL(data.cdnBase);if(!base.pathname.endsWith('/'))base.pathname+='/';
-  progress();const baseline=JSON.parse(await get(new URL('native-baseline.json',self.location.href)));
+  progress();const baseline=JSON.parse(await get(new URL('compiled-artifact/native-baseline.json',self.location.href)));
   if(!baseline.tests||typeof baseline.tests!=='object'||Array.isArray(baseline.tests)||typeof baseline.exitCode!=='number')throw Error('Invalid baseline');
   stage='load Pyodide';progress();importScripts(new URL('pyodide.js',base).href);const py=await loadPyodide({indexURL:base.href});
   stage='load pytest and micropip';progress();await py.loadPackage(['micropip','pytest']);
   stage='verify compiled wheel';progress();
-  const manifest=JSON.parse(await get(new URL('wheels/manifest.json',self.location.href)));
+  const manifest=JSON.parse(await get(new URL('compiled-artifact/wheels/manifest.json',self.location.href)));
   if(!/^[a-f0-9]{64}$/.test(manifest.sha256)||!/^rapidfuzz-[A-Za-z0-9_.-]+\.whl$/i.test(manifest.wheel))throw Error('Invalid wheel manifest');
-  const wheelUrl=new URL('wheels/'+manifest.wheel,self.location.href);
+  const wheelUrl=new URL('compiled-artifact/wheels/'+manifest.wheel,self.location.href);
   const wheelBytes=await get(wheelUrl,true);
   const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',wheelBytes)),x=>x.toString(16).padStart(2,'0')).join('');
   if(digest!==manifest.sha256)throw Error('Wheel SHA256 mismatch');
