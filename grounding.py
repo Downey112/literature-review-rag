@@ -32,6 +32,8 @@ _NEGATIONS = {
     "lacked", "insignificant", "non-significant", "nonsignificant",
     # near-negators: "rarely effective" must not become "effective"
     "rarely", "seldom", "hardly", "barely", "scarcely", "unlikely", "unclear",
+    # exclusion: "children were excluded" must not become "children took part"
+    "excluded", "exclude", "excludes", "excluding", "ineligible",
 }
 _MATH = re.compile(r"\$\$.*?\$\$|\$[^$\n]+\$|\\[A-Za-z]+")
 _READABLE_CITE = re.compile(r"\[(?:No\.\s*\d+[^\]]*|[^\[\]\n]+?\.(?:pdf|txt|docx?)[^\]]*)\]", re.I)
