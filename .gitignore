@@ -20,3 +20,4 @@ __pycache__/
 /web/spike/rapidfuzz-pypi.json
 /web/spike/pyodide-build-doc.html
 /web/spike/upstream-*
+/web/spike/bridge-native.local.json

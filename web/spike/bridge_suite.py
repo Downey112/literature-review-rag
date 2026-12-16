@@ -23,6 +23,8 @@ import checks
 import importlib.metadata
 import os
 
+CANONICAL_VERSIONS = {'pandas': '2.3.3', 'openpyxl': '3.1.5', 'python-docx': '1.2.0', 'ftfy': '6.3.1'}
+
 PAGES = [[1, 'Synthetic experimental study of model evaluation\n2024\nWe propose a new model for synthetic sequence prediction. Accuracy reached 95.1 percent on the test set.'],
          [2, 'The study used only two datasets. Future work should test other domains.']]
 RAW = {'Title': 'Synthetic experimental study of model evaluation', 'Year': '2024',
@@ -334,6 +336,12 @@ if __name__ == '__main__':
     root = Path(__file__).resolve().parents[2]
     result = run_suite((root / 'streamlit_app.py').read_text(encoding='utf-8'),
                        (root / 'build_matrix.py').read_text(encoding='utf-8'))
-    (root / 'web/spike/bridge-native.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
+    # Only the canonical pinned run may rewrite the committed reference; other
+    # versions (e.g. the project venv's pandas 3.x) change header styles.
+    canonical = result['success'] and result['versions'] == CANONICAL_VERSIONS
+    target = 'bridge-native.json' if canonical else 'bridge-native.local.json'
+    (root / 'web/spike' / target).write_text(json.dumps(result, indent=2), encoding='utf-8')
+    if not canonical:
+        print(f'NOTE: non-canonical run {result["versions"]}; wrote {target}, reference untouched', file=sys.stderr)
     print(json.dumps({k:v for k,v in result.items() if k != 'signatures'}, indent=2))
     sys.exit(0 if result['success'] else 1)
