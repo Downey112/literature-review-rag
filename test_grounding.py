@@ -744,3 +744,23 @@ def test_above_below_and_time_units_are_not_interchangeable():
     assert not supported("Follow-up was 6 months.", ["Follow-up was 6 weeks."])
     assert supported("The error rate is below 5%.", ["The error rate is below 5%."])
     assert supported("The effect lasted a year.", ["The effect lasted a year."])
+
+
+@pytest.mark.parametrize("claim,source", [
+    ("The model achieved 92% accuracy.", "The model achieved 92% recall."),
+    ("Results prove the hypothesis.", "Results are consistent with the hypothesis."),
+    ("The drug eliminates symptoms.", "The drug reduces symptoms."),
+])
+def test_metric_swap_and_certainty_verbs_are_rejected(claim, source):
+    from grounding import supported
+    assert not supported(claim, [source])
+
+
+@pytest.mark.parametrize("claim,source", [
+    ("The model achieved 92% accuracy.", "The model achieved 92% accuracy on the test set."),
+    ("The model reached 92% sensitivity.", "The model reached 92% recall."),
+    ("The drug eliminates symptoms.", "The drug eliminates symptoms in most patients."),
+])
+def test_honest_metric_and_certainty_claims_still_supported(claim, source):
+    from grounding import supported
+    assert supported(claim, [source])
