@@ -12,6 +12,8 @@ FALSE = [
     ("Drug X is safe for children.", "Drug X is unsafe for children."),
     ("The scheme is fair to all groups.", "The scheme is unfair to all groups."),
     ("The tax cut led to growth.", "The tax cut was followed by growth."),
+    ("The drug is effective.", "The drug is effective in vitro only."),
+    ("The therapy reduced tumours.", "The therapy reduced tumours in mice."),
     ("The programme caused improvement.", "The programme coincided with improvement."),
 ]
 TRUE = [
@@ -21,6 +23,8 @@ TRUE = [
     ("The drug reduced mortality.", "The drug reduced mortality but did not change readmissions."),
     ("Drug X is safe for children.", "Drug X is safe for children and adults."),
     ("Growth followed the tax cut.", "The tax cut was followed by growth."),
+    ("The drug is effective in vitro.", "The drug is effective in vitro only."),
+    ("The therapy reduced tumours in mice.", "The therapy reduced tumours in mice."),
     ("Nothing changes unless funding rises.", "Nothing changes unless funding rises."),
 ]
 
