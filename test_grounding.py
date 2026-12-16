@@ -799,3 +799,10 @@ def test_number_cannot_move_to_a_different_measure():
         "The drug reduced mortality by 20%.",
         ["The drug reduced mortality by 20% and hospital stays by 10%."],
     )
+
+
+def test_points_cannot_ride_on_percent():
+    assert not supported("Accuracy improved by 5 points.", ["Accuracy improved by 5 percent."])
+    assert not supported("Accuracy rose 5 percentage points.", ["Accuracy rose 5%."])
+    assert supported("Accuracy rose 5 percentage points.", ["Accuracy rose 5 percentage points."])
+    assert supported("Accuracy improved by 5 points.", ["Accuracy improved by 5 points (80% to 85%)."])
