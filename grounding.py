@@ -310,6 +310,9 @@ _STRONG = {
     "most", "never", "novel", "only", "optimal", "significant",
     "significantly", "sole", "state-of-the-art", "superior", "inferior",
     "unique", "worst", "outperform", "outperforms", "outperformed",
+    # certainty verbs: "reduces" or "is consistent with" is not "proves"/"eliminates"
+    "prove", "proves", "proved", "proven", "eliminate", "eliminates",
+    "eliminated", "guarantee", "guarantees", "guaranteed",
 }
 
 
@@ -638,6 +641,23 @@ def _unit_words_ok(statement: str, source_text: str) -> bool:
     )
 
 
+_METRICS = {
+    "accuracy": "accuracy", "precision": "precision", "recall": "recall",
+    "sensitivity": "recall", "specificity": "specificity", "f1": "f1",
+    "auc": "auc", "rmse": "rmse", "mae": "mae", "mse": "mse", "bleu": "bleu",
+    "rouge": "rouge", "perplexity": "perplexity",
+}
+
+
+def _metrics_ok(statement: str, source_text: str) -> bool:
+    """'92% accuracy' cannot ride on '92% recall': when the claim has a
+    number, every metric it names must be a metric the source names."""
+    if not numbers_in(statement):
+        return True
+    found = lambda t: {_METRICS[w] for w in _WORD.findall(normalise(t)) if w in _METRICS}
+    return found(statement) <= found(source_text)
+
+
 def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> bool:
     """True only if the sources contain the statement's numbers, quoted
     phrases and most of its content words."""
@@ -648,7 +668,7 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
         return False
     if not _trailing_bound(statement, source_text) or not _number_direction_ok(statement, source_text):
         return False
-    if not _unit_words_ok(statement, source_text):
+    if not _unit_words_ok(statement, source_text) or not _metrics_ok(statement, source_text):
         return False
     source_norm = normalise(source_text)
     for match in _DOUBLE_QUOTE.finditer(statement):
