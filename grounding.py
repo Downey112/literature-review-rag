@@ -671,6 +671,28 @@ def _metrics_ok(statement: str, source_text: str) -> bool:
     return found(statement) <= found(source_text)
 
 
+def _swapped_head_ok(statement: str, source_text: str) -> bool:
+    """'reduced mortality by 20%' cannot ride on 'reduced hospital stays by
+    20%': when the word right before a number is nowhere in the paper, and
+    the paper ties that number to words the claim lacks, the claim swapped
+    the thing measured."""
+    source = _anchors_by_number(source_text)
+    source_words = content_words(source_text)
+    for clause in _clauses(_strip_cite_noise(_MATH.sub(" ", str(statement)))):
+        last: set[str] = set()
+        statement_words = content_words(clause)
+        for token in _BINDING_TOKEN.findall(clause):
+            if not _IS_NUMBER.match(token):
+                found = _anchor_words(token)
+                last = found or last
+                continue
+            near = source.get(_canon_number(token))
+            if near and last and not last & source_words and near - statement_words:
+                return False
+            last = set()
+    return True
+
+
 def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> bool:
     """True only if the sources contain the statement's numbers, quoted
     phrases and most of its content words."""
@@ -678,6 +700,8 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
     if not numbers_in(statement) <= numbers_in(source_text):
         return False
     if not _numbers_bound(statement, source_text) or not _units_ok(statement, source_text):
+        return False
+    if not _swapped_head_ok(statement, source_text):
         return False
     if not _trailing_bound(statement, source_text) or not _number_direction_ok(statement, source_text):
         return False

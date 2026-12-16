@@ -789,3 +789,13 @@ def test_scale_scope_and_status_swaps_are_rejected(claim, source):
 def test_honest_scale_and_scope_claims_still_supported(claim, source):
     from grounding import supported
     assert supported(claim, [source])
+
+
+def test_number_cannot_move_to_a_different_measure():
+    src = "The drug reduced hospital stays by 20%."
+    assert not supported("The drug reduced mortality by 20%.", [src])
+    assert supported("The drug reduced hospital stays by 20%.", [src])
+    assert supported(
+        "The drug reduced mortality by 20%.",
+        ["The drug reduced mortality by 20% and hospital stays by 10%."],
+    )
