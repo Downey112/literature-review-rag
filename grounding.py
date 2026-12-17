@@ -268,6 +268,14 @@ def _verb_direction_ok(statement: str, source: str) -> bool:
         return False
     if words & _CORE_DOWN and not words & _CORE_UP and src & _CORE_UP and not src & _CORE_DOWN:
         return False
+    # Shared words can hide a flip: "improves with larger data" vs
+    # "degrades with larger data" both contain the up-word "larger".
+    # Compare only the direction words that differ between the two.
+    only_s, only_src = words - src, src - words
+    if only_s & _CORE_UP and not only_s & _CORE_DOWN and only_src & _CORE_DOWN and not only_src & _CORE_UP:
+        return False
+    if only_s & _CORE_DOWN and not only_s & _CORE_UP and only_src & _CORE_UP and not only_src & _CORE_DOWN:
+        return False
     return True
 
 
