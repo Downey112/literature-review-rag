@@ -817,3 +817,17 @@ class NextNounBindingTests(unittest.TestCase):
     def test_honest_counts_kept(self):
         src = ["The sample comprised 120 participants, 60 women."]
         self.assertTrue(supported("The sample comprised 120 participants.", src))
+
+
+def test_well_vs_poorly_tolerated_and_necessary_vs_sufficient_rejected():
+    from grounding import supported
+    assert not supported("The drug was well tolerated.", ["The drug was poorly tolerated."])
+    assert not supported("Attention is necessary for the task.", ["Attention is sufficient for the task."])
+    assert supported("The drug was poorly tolerated.", ["The drug was poorly tolerated."])
+
+
+def test_dropping_only_condition_rejected():
+    from grounding import supported
+    src = ["Performance improved only when the dataset was large."]
+    assert not supported("Performance improved when the dataset was large.", src)
+    assert supported("Performance improved only when the dataset was large.", src)

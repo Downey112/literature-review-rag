@@ -246,6 +246,8 @@ _OPPOSITE_SETS = (
      {"convenience", "nonrandom", "nonrandomised", "nonrandomized"}),
     ({"human", "humans"}, {"rat", "rats", "mice", "mouse", "monkeys", "animals"}),
     ({"teacher", "teachers"}, {"student", "students", "pupils"}),
+    ({"well", "good"}, {"poorly", "poor", "badly"}),
+    ({"necessary", "required", "essential"}, {"sufficient"}),
     ({"persisted", "persist", "persists", "persisting", "sustained", "lasted"},
      {"disappeared", "vanished", "faded", "vanish", "disappear", "disappears"}),
     ({"discovered", "demonstrated", "proved", "confirmed"},
@@ -289,11 +291,17 @@ def _roles_ok(statement: str, source: str) -> bool:
     return not (left & src_right and right & src_left)
 
 
+_ONLY_COND = re.compile(r"\bonly (?:when|if|in|for|after|during|with|among)\b")
+
+
 def _opposites_ok(statement: str, source: str) -> bool:
     """'women' in the claim must not ride on a source that only says
     'men' (and the same for adults/children, before/after, ...)."""
     st = set(_WORD.findall(normalise(statement)))
     src = set(_WORD.findall(normalise(source)))
+    # "only when/if/in ..." restricts a condition; dropping "only" widens it.
+    if _ONLY_COND.search(normalise(source)) and not _ONLY_COND.search(normalise(statement)):
+        return False
     for a, b in _OPPOSITE_SETS:
         for mine, other in ((a, b), (b, a)):
             if st & mine and not src & mine and src & other:
