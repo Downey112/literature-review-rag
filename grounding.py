@@ -328,6 +328,7 @@ _STRONG = {
     # certainty verbs: "reduces" or "is consistent with" is not "proves"/"eliminates"
     "prove", "proves", "proved", "proven", "eliminate", "eliminates",
     "eliminated", "guarantee", "guarantees", "guaranteed",
+    "prevents", "prevented", "cures", "cured",
 }
 
 
@@ -363,13 +364,16 @@ _HEDGES = {
     "likely", "suggest", "suggests", "suggested", "appear", "appears",
     "appeared", "seem", "seems", "seemed", "sometimes", "some", "often",
     "partly", "partially", "tend", "tends",
+    "hypothesize", "hypothesizes", "hypothesized", "hypothesise", "hypothesises",
+    "hypothesised", "speculate", "speculates", "speculated", "unclear", "uncertain",
+    "presumably", "conjecture", "conjectured",
 }
 _CAUSAL = {
     "cause", "causes", "caused", "causing", "causal", "causally", "leads",
     "lead", "led", "results", "resulted", "result", "because", "produces",
     "produced", "drives", "drove", "driven", "triggers", "triggered",
     "prevents", "prevent", "prevented", "cures", "cure", "cured",
-    "eliminates", "eliminated", "eliminate",
+    "eliminates", "eliminated", "eliminate", "necessary", "essential",
 }
 _EXPLICIT_CAUSAL = {
     "cause", "causes", "caused", "causing", "causal", "causally", "because",
