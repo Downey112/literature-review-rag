@@ -21,3 +21,4 @@ __pycache__/
 /web/spike/pyodide-build-doc.html
 /web/spike/upstream-*
 /web/spike/bridge-native.local.json
+/web/spike/rpc-network.json

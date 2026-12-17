@@ -79,7 +79,12 @@ def _bridge_rpc(op, payload_json):
   rpc=py.globals.get('_bridge_rpc');
   progress(id,'Ready');
 }
+let attempts=0;
 function ensureInit(id){
+  if(!initialization){
+    if(attempts>=2)throw Error('INIT_LIMIT');
+    attempts++;
+  }
   if(!initialization)initialization=initialize(id).catch(error=>{
     initialization=null;
     if(rpc){rpc.destroy();rpc=null;}
@@ -96,7 +101,11 @@ self.onmessage=({data})=>{
   }
   queue=queue.then(async()=>{
     try{
-      await ensureInit(data.id);
+      try{await ensureInit(data.id);}
+      catch(e){
+        postMessage({id:data.id,ok:false,initError:true,exhausted:attempts>=2,error:String(e)});
+        return;
+      }
       const encoded=JSON.stringify(data.payload??{});
       const output=JSON.parse(rpc(data.op,encoded));
       postMessage({id:data.id,...output});
