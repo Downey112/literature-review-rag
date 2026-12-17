@@ -13,7 +13,7 @@ with sync_playwright() as p:
             route.fulfill(status=200, body=b'corrupt synthetic wheel test', content_type='application/zip')
         else:
             route.continue_()
-    context.route('**/compiled-artifact/wheels/*.whl*', wheel)
+    context.route('**/public/vendor/rapidfuzz*.whl*', wheel)
     page = context.new_page()
     page.goto('http://127.0.0.1:8774/', wait_until='domcontentloaded')
     result = page.evaluate('''async () => {

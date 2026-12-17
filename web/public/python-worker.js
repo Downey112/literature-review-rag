@@ -15,7 +15,7 @@ async function initialize(id){
   py=await loadPyodide({indexURL:INDEX});
   progress(id,'Loading data and export libraries');
   await py.loadPackage(['pandas','lxml','micropip']);
-  const wheelUrl=new URL('../spike/compiled-artifact/wheels/'+WHEEL_NAME,self.location.href);
+  const wheelUrl=new URL('../vendor/'+WHEEL_NAME,moduleBase);
   const bytes=await get(wheelUrl);
   const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
   if(digest!==WHEEL_SHA)throw Error('Compiled matcher SHA-256 mismatch');
