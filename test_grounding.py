@@ -860,3 +860,11 @@ class TestRoleSwapAndRobustness:
 
     def test_robust_vs_sensitive_rejected(self):
         assert not supported("The model is robust to noise.", ["The model is sensitive to noise."])
+
+
+def test_to_vs_by_number_not_swapped():
+    from grounding import supported
+    assert not supported("Cost fell to 5 dollars.", ["Cost fell by 5 dollars."])
+    assert not supported("Cost fell by 5 dollars.", ["Cost fell to 5 dollars."])
+    assert supported("Cost fell by 5 dollars.", ["Cost fell by 5 dollars in 2020."])
+    assert supported("Accuracy rose from 80% to 90%.", ["Accuracy rose from 80% to 90%."])

@@ -712,6 +712,24 @@ _POINTS = re.compile(
 )
 
 
+_TO_BY = re.compile(r"\b(to|by)\s+(?:[$€£]\s?)?(\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)", re.I)
+
+
+def _to_by_ok(statement: str, source_text: str) -> bool:
+    """'fell to 5' (a level) cannot ride on 'fell by 5' (a change), or the
+    reverse: if the claim says 'to N'/'by N' and the source only has N after
+    the other word, the claim is a different statement."""
+    def pairs(text: str) -> set[tuple[str, str]]:
+        return {(w.lower(), _canon_number(n)) for w, n in _TO_BY.findall(_strip_cite_noise(text))}
+
+    have = pairs(source_text)
+    for word, num in pairs(statement):
+        other = "by" if word == "to" else "to"
+        if (word, num) not in have and (other, num) in have:
+            return False
+    return True
+
+
 def _points_ok(statement: str, source_text: str) -> bool:
     """'improved by 5 points' cannot ride on 'improved by 5%': a relative
     gain and a gain in percentage points are different claims."""
@@ -810,7 +828,7 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
         return False
     if not _unit_words_ok(statement, source_text) or not _metrics_ok(statement, source_text):
         return False
-    if not _points_ok(statement, source_text):
+    if not _points_ok(statement, source_text) or not _to_by_ok(statement, source_text):
         return False
     source_norm = normalise(source_text)
     for match in _DOUBLE_QUOTE.finditer(statement):
