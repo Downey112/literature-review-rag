@@ -51,3 +51,27 @@ def test_exclusion_stated_faithfully_still_supported():
     source = "Participants were adults; children aged 5 to 8 were excluded."
     assert supported("Children aged 5 to 8 were excluded.", [source])
     assert supported("Participants were adults.", [source])
+
+
+LEAK_FIXES = [
+    ("The drug reduced pain.", "We hypothesize that the drug reduced pain."),
+    ("The drug reduced pain.", "The authors speculate that the drug reduced pain."),
+    ("The vaccine prevents infection.", "The vaccine reduces the severity of infection."),
+    ("The drug cures the disease.", "The drug improves symptoms of the disease."),
+    ("Sleep is necessary for memory.", "Sleep is associated with memory."),
+]
+LEAK_HONEST = [
+    ("The vaccine prevents infection.", "The vaccine prevents infection in most adults."),
+    ("Sleep is necessary for memory.", "Sleep is necessary for memory consolidation."),
+    ("The drug may reduce pain.", "We hypothesize that the drug may reduce pain."),
+]
+
+
+@pytest.mark.parametrize("statement,source", LEAK_FIXES)
+def test_hypothesis_and_overstated_verbs_rejected(statement, source):
+    assert not supported(statement, [source])
+
+
+@pytest.mark.parametrize("statement,source", LEAK_HONEST)
+def test_matching_strength_kept(statement, source):
+    assert supported(statement, [source])
