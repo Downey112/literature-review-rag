@@ -7,6 +7,8 @@ with sync_playwright() as p:
     browser = p.chromium.launch(executable_path='C:/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe', headless=True)
     context = browser.new_context()
     requests = []
+    network = []
+    context.on('request', lambda request: network.append(request.url))
     def wheel(route):
         requests.append(route.request.url)
         if len(requests) == 1:
@@ -41,7 +43,9 @@ with sync_playwright() as p:
     assert [(r['id'], r['ok']) for r in result] == [('malformed', False), ('tamper', False), ('retry', True)], result
     assert 'SHA-256 mismatch' in result[1]['error'], result
     assert result[2]['result'] == {'flags': []}
-    assert len(requests) >= 2
+    (HERE / 'rpc-network.json').write_text(json.dumps(network, indent=2), encoding='utf-8')
+    assert not any('pypi.org' in u or 'pythonhosted.org' in u for u in network), network
+    assert len(requests) == 2
     evidence = {'pass': True, 'replies': result, 'wheelFetchCount': len(requests)}
     (HERE / 'rpc-browser.json').write_text(json.dumps(evidence, indent=2), encoding='utf-8')
     print('PASS: direct worker rejects malformed messages and corrupt compiled wheel; queued retry succeeds')

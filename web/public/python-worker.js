@@ -1,8 +1,35 @@
 /* Classic worker: serial JSON RPC, tab-memory only, no LLM/network proxy. */
 'use strict';
 const INDEX='https://cdn.jsdelivr.net/pyodide/v0.29.3/full/';
-const WHEEL_NAME='rapidfuzz-3.14.7-cp313-cp313-pyodide_2025_0_wasm32.whl';
-const WHEEL_SHA='03e8ce4522ba343e98a91b6f5f8bd621042c4dbd935ba28bedf57dca94a468cc';
+const PYODIDE_SHA='718d40f1c015dd25ec724cc8fc4e2325d6a45a92ae225121ff6953f224a16f72';
+const WHEELS=[
+  [
+    "rapidfuzz-3.14.7-cp313-cp313-pyodide_2025_0_wasm32.whl",
+    "03e8ce4522ba343e98a91b6f5f8bd621042c4dbd935ba28bedf57dca94a468cc"
+  ],
+  [
+    "et_xmlfile-2.0.0-py3-none-any.whl",
+    "7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa"
+  ],
+  [
+    "openpyxl-3.1.5-py2.py3-none-any.whl",
+    "5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2"
+  ],
+  [
+    "python_docx-1.2.0-py3-none-any.whl",
+    "3fd478f3250fbbbfd3b94fe1e985955737c145627498896a8a6bf81f4baf66c7"
+  ],
+  [
+    "ftfy-6.3.1-py3-none-any.whl",
+    "7c70eb532015cd2f9adb53f101fb6c7945988d023a085d127d1573dc49dd0083"
+  ]
+];
+async function verified(url,sha){
+  const bytes=await get(url);
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+  if(hash!==sha)throw Error(`SHA-256 mismatch: ${url}`);
+  return bytes;
+}
 const MODULES=['apa.py','saved_matrix.py','grounding.py','checks.py','citations.py',
   'build_constants.py','matrix_exports.py','build_helpers.py','app_helpers.py','browser_exports.py','browser_api.py'];
 let moduleBase=new URL('./python/',self.location.href);
@@ -11,16 +38,30 @@ const progress=(id,stage)=>postMessage({id,type:'progress',stage});
 async function get(url){const response=await fetch(url);if(!response.ok)throw Error(`HTTP ${response.status}: ${url}`);return new Uint8Array(await response.arrayBuffer());}
 async function initialize(id){
   progress(id,'Loading Python runtime');
-  if(typeof loadPyodide!=='function')importScripts(INDEX+'pyodide.js');
+  if(typeof loadPyodide!=='function'){
+    const bytes=await verified(INDEX+'pyodide.js',PYODIDE_SHA);
+    const url=URL.createObjectURL(new Blob([bytes],{type:'text/javascript'}));
+    try{importScripts(url);}finally{URL.revokeObjectURL(url);}
+  }
   py=await loadPyodide({indexURL:INDEX});
   progress(id,'Loading data and export libraries');
-  await py.loadPackage(['pandas','lxml','micropip']);
-  const wheelUrl=new URL('../vendor/'+WHEEL_NAME,moduleBase);
-  const bytes=await get(wheelUrl);
-  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
-  if(digest!==WHEEL_SHA)throw Error('Compiled matcher SHA-256 mismatch');
-  py.globals.set('_wheel_url',wheelUrl.href+'#sha256='+WHEEL_SHA);
-  await py.runPythonAsync("import os\nos.environ['RAPIDFUZZ_IMPLEMENTATION']='cpp'\nimport micropip\nawait micropip.install(_wheel_url)\nfrom rapidfuzz import fuzz\nassert fuzz.ratio.__module__=='rapidfuzz.fuzz_cpp'\nassert fuzz.partial_ratio_alignment.__module__=='rapidfuzz.fuzz_cpp'\nawait micropip.install(['openpyxl==3.1.5','python-docx==1.2.0','ftfy==6.3.1'])");
+  await py.loadPackage(['typing-extensions','wcwidth','lxml','pandas','micropip']);
+  const paths=[];
+  py.FS.mkdirTree('/wheels');
+  for(const [name,sha] of WHEELS){
+    const path='/wheels/'+name;
+    py.FS.writeFile(path,await verified(new URL('../vendor/'+name,moduleBase),sha));
+    paths.push('emfs:'+path);
+  }
+  py.globals.set('_paths_json',JSON.stringify(paths));
+  await py.runPythonAsync(`
+import os,json,micropip
+os.environ['RAPIDFUZZ_IMPLEMENTATION']='cpp'
+await micropip.install(json.loads(_paths_json),deps=False)
+from rapidfuzz import fuzz
+assert fuzz.ratio.__module__=='rapidfuzz.fuzz_cpp'
+assert fuzz.partial_ratio_alignment.__module__=='rapidfuzz.fuzz_cpp'
+`);
   progress(id,'Loading source-locked core');
   py.FS.mkdirTree('/python');
   for(const name of MODULES)py.FS.writeFile('/python/'+name,await get(new URL(name,moduleBase)));
