@@ -1,5 +1,6 @@
 {
   "tests": {
+    "page cleaning and OCR merge": "passed",
     "extraction and multi-claim evidence": "passed",
     "original two malformed attempts and failure fallback": "passed",
     "original chat orchestration and exact prompts": "passed",
@@ -9,6 +10,26 @@
     "all operations covered": "passed"
   },
   "signatures": {
+    "ingest": {
+      "pages": [
+        [
+          1,
+          "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          2,
+          "keep"
+        ],
+        [
+          3,
+          "scan"
+        ]
+      ],
+      "page_count": 3,
+      "full_text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n\nkeep\n\nscan",
+      "low_text": false,
+      "reason": null
+    },
     "extraction": {
       "fields": {
         "Title": "Synthetic experimental study of model evaluation",
@@ -2352,6 +2373,7 @@
     "finish_compare",
     "finish_outline",
     "heuristic",
+    "ingest_pages",
     "outline_prompt",
     "prepare_chat",
     "resume_matrix",

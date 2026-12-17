@@ -25,6 +25,8 @@ class _EvidenceAdapter:
 
 st = _EvidenceAdapter()
 
+LOW_TEXT_CHARS_PER_PAGE = 400
+
 RETRIEVE_K = 30
 
 CONTEXT_PASSAGES = 8

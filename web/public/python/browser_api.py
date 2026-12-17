@@ -11,6 +11,7 @@ import checks
 import saved_matrix
 from apa import _apa_to_docx
 from app_helpers import (
+    LOW_TEXT_CHARS_PER_PAGE,
     COMPARE_ASPECTS, COMPARE_PROMPT_MESSAGES, CONTEXT_PASSAGES, OFF_TOPIC_REPLY,
     OUTLINE_PROMPT_MESSAGES, RAG_PROMPT_MESSAGES, _compare_passages,
     _comparison_table, _diverse_docs, _evidence_for_docs, _evidence_rows,
@@ -91,6 +92,45 @@ def _passages_from_docs(docs, source_to_no):
         passages.append({'source': source, 'page': page,
                          'paper_no': source_to_no.get(source), 'text': doc.page_content})
     return passages
+
+
+def op_ingest_pages(payload):
+    """One raw entry per page. Supply zero-based ocr_pages only after opted-in OCR ran."""
+    raw = payload.get('raw_pages')
+    if not isinstance(raw, list) or any(x is not None and not isinstance(x, str) for x in raw):
+        raise ValueError('raw_pages must contain strings or null')
+    n = len(raw)
+    limit = LOW_TEXT_CHARS_PER_PAGE
+    texts = []
+    for x in raw:
+        cleaned = clean_text(x or '')
+        texts.append(cleaned if cleaned.strip() else '')
+
+    def joined():
+        return '\n\n'.join(t for t in texts if t.strip()).strip()
+
+    full = joined()
+    low = len(full) / max(n, 1) < limit
+    if 'ocr_pages' in payload:
+        ocr = payload['ocr_pages']
+        if not isinstance(ocr, list):
+            raise ValueError('ocr_pages must be a list')
+        for item in ocr:
+            if not isinstance(item, list) or len(item) != 2:
+                raise ValueError('Expected [index, text]')
+            i, text = item
+            if type(i) is not int or not 0 <= i < n or not isinstance(text, str):
+                raise ValueError('Invalid OCR index or text')
+            if low and len(texts[i]) < limit:
+                cleaned = clean_text(text)
+                if cleaned.strip():
+                    texts[i] = cleaned
+        if low:
+            full = joined()
+            low = False
+    return {'pages': [[i, t] for i, t in enumerate(texts, 1) if t.strip()],
+            'page_count': n, 'full_text': full, 'low_text': low,
+            'reason': None if full else 'no_text'}
 
 
 def op_extraction_prompt(payload):

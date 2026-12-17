@@ -4,6 +4,7 @@ import base64
 import io
 import json
 from datetime import date
+from unittest.mock import patch
 from pathlib import PureWindowsPath
 from types import SimpleNamespace
 import re
@@ -148,8 +149,17 @@ def build_oracle(source_text):
     return env
 
 
+class FrozenDate(date):
+    """Keep chat exports comparable to the original fixture on any calendar day."""
+    @classmethod
+    def today(cls):
+        return cls(2026, 12, 16)
+
+
+@patch.object(exports, 'date', FrozenDate)
 def run_suite(source_text, build_source_text):
     env = oracle(source_text)
+    env['date'] = FrozenDate
     original_build = build_oracle(build_source_text)
     tests, signatures, exercised = {}, {}, set()
     frame = pd.DataFrame(ROWS)
@@ -163,6 +173,29 @@ def run_suite(source_text, build_source_text):
         except Exception as exc:
             import traceback
             tests[name] = {'error': type(exc).__name__ + ': ' + str(exc), 'trace': traceback.format_exc(limit=3)}
+
+    def ingest():
+        def run(raw, **extra):
+            return dispatch('ingest_pages', dict(raw_pages=raw, **extra))
+        assert run([]) == dict(pages=[], page_count=0, full_text='', low_text=True, reason='no_text')
+        assert run([None,'  '], ocr_pages=[]) == dict(pages=[], page_count=2, full_text='', low_text=False, reason='no_text')
+        assert run([None,'abc']) == dict(pages=[[2,'abc']], page_count=2, full_text='abc', low_text=True, reason=None)
+        enough = 'A' * 400
+        assert not run([enough])['low_text'] and run([enough[:-1]])['low_text']
+        assert run([enough,''])['low_text']
+        merged = run([enough,'keep',None], ocr_pages=[[2,'scan'],[0,'ignored'],[1,' ']])
+        assert merged == dict(pages=[[1,enough],[2,'keep'],[3,'scan']], page_count=3,
+                              full_text=enough+'\n\nkeep\n\nscan', low_text=False, reason=None)
+        assert run(['a'], ocr_pages=[[0,'better']])['pages'] == [[1,'better']]
+        assert run(['A'*800,''], ocr_pages=[[1,'ignored']])['pages'] == [[1,'A'*800]]
+        for invalid in (-1, True, 1):
+            try:
+                run([''], ocr_pages=[[invalid,'bad']])
+            except ValueError:
+                continue
+            raise AssertionError('accepted invalid OCR index')
+        signatures['ingest'] = merged
+    check('page cleaning and OCR merge', ingest)
 
     def extraction():
         prompt = dispatch('extraction_prompt', {'pages': PAGES})

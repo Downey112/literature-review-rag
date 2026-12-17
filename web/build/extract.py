@@ -34,6 +34,7 @@ BROWSER_EXPORTS = (
     'BIBTEX_ESCAPES', '_ascii_letters', '_bibtex_key', '_matrix_to_bibtex',
 )
 APP_HELPERS = (
+    'LOW_TEXT_CHARS_PER_PAGE',
     'RETRIEVE_K', 'CONTEXT_PASSAGES', 'SUMMARY_FIELDS', 'SUGGESTED_QUESTIONS',
     'OFF_TOPIC_REPLY', 'FTFY_CONFIG', 'clean_text', 'RAG_PROMPT', '_source_of',
     '_diverse_docs', '_source_names', '_evidence_for_docs', 'answer_retrieval_only',
