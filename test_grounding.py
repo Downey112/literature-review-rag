@@ -806,3 +806,14 @@ def test_points_cannot_ride_on_percent():
     assert not supported("Accuracy rose 5 percentage points.", ["Accuracy rose 5%."])
     assert supported("Accuracy rose 5 percentage points.", ["Accuracy rose 5 percentage points."])
     assert supported("Accuracy improved by 5 points.", ["Accuracy improved by 5 points (80% to 85%)."])
+
+
+class NextNounBindingTests(unittest.TestCase):
+    def test_count_not_moved_to_subgroup_label(self):
+        src = ["The sample comprised 120 participants, 60 women."]
+        self.assertFalse(supported("The sample comprised 120 women.", src))
+        self.assertFalse(supported("There were 120 women.", ["There were 120 participants and 60 women."]))
+
+    def test_honest_counts_kept(self):
+        src = ["The sample comprised 120 participants, 60 women."]
+        self.assertTrue(supported("The sample comprised 120 participants.", src))

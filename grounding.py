@@ -572,6 +572,40 @@ def _trailing_bound(statement: str, source_text: str) -> bool:
     return True
 
 
+def _next_nouns(text: str) -> dict[str, set[str]]:
+    """{number -> first content word after it in its clause}: '60 women'
+    binds 'women' to 60."""
+    out: dict[str, set[str]] = {}
+    real = numbers_in(text)
+    for clause in _clauses(_strip_cite_noise(_MATH.sub(" ", str(text)))):
+        current = None
+        for token in _BINDING_TOKEN.findall(clause):
+            if _IS_NUMBER.match(token):
+                number = _canon_number(token)
+                current = number if number in real else None
+            elif current is not None:
+                words = _anchor_words(token)
+                if words:
+                    out.setdefault(current, set()).update(words)
+                    current = None
+    return out
+
+
+def _next_noun_ok(statement: str, source_text: str) -> bool:
+    """'120 women' cannot ride on '120 participants, 60 women': the word
+    right after a number in the claim must not be the paper's label for a
+    different number only."""
+    theirs = _next_nouns(source_text)
+    for number, words in _next_nouns(statement).items():
+        mine = theirs.get(number, set())
+        if not mine:
+            continue  # the paper gives this number no label to contradict
+        for word in words - mine:
+            if any(word in w for n, w in theirs.items() if n != number):
+                return False
+    return True
+
+
 def _number_clause_dirs(text: str) -> dict[str, list[tuple[bool, bool]]]:
     """{number -> [(has up word, has down word)] for each clause holding it}."""
     out: dict[str, list[tuple[bool, bool]]] = {}
@@ -736,6 +770,8 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
     if not _swapped_head_ok(statement, source_text):
         return False
     if not _trailing_bound(statement, source_text) or not _number_direction_ok(statement, source_text):
+        return False
+    if not _next_noun_ok(statement, source_text):
         return False
     if not _unit_words_ok(statement, source_text) or not _metrics_ok(statement, source_text):
         return False
