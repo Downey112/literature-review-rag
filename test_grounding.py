@@ -843,3 +843,20 @@ def test_direction_flip_hidden_by_shared_direction_word():
                      ["The model improves with larger data."])
     assert supported("Accuracy improves with larger data.",
                      ["Accuracy increased with larger data."])
+
+
+class TestRoleSwapAndRobustness:
+    def test_cause_and_effect_swapped_is_rejected(self):
+        src = "Unemployment is expected to decrease inflation."
+        assert not supported("Inflation is expected to decrease unemployment.", [src])
+
+    def test_same_direction_still_supported(self):
+        src = "Unemployment is expected to decrease inflation."
+        assert supported("Unemployment is expected to decrease inflation.", [src])
+
+    def test_passive_and_with_paraphrases_kept(self):
+        assert supported("Exercise reduces depression.", ["Depression is reduced by exercise."])
+        assert supported("Sleep improves memory.", ["Memory improves with sleep."])
+
+    def test_robust_vs_sensitive_rejected(self):
+        assert not supported("The model is robust to noise.", ["The model is sensitive to noise."])

@@ -247,6 +247,8 @@ _OPPOSITE_SETS = (
     ({"human", "humans"}, {"rat", "rats", "mice", "mouse", "monkeys", "animals"}),
     ({"teacher", "teachers"}, {"student", "students", "pupils"}),
     ({"well", "good"}, {"poorly", "poor", "badly"}),
+    ({"robust", "robustness", "stable", "reliable"},
+     {"sensitive", "fragile", "unstable", "brittle", "unreliable"}),
     ({"necessary", "required", "essential"}, {"sufficient"}),
     ({"persisted", "persist", "persists", "persisting", "sustained", "lasted"},
      {"disappeared", "vanished", "faded", "vanish", "disappear", "disappears"}),
@@ -280,6 +282,11 @@ def _verb_direction_ok(statement: str, source: str) -> bool:
 
 
 _COMPARATOR = re.compile(r"\b(?:outperform\w*|beat|beats|exceed\w*|surpass\w*|than)\b")
+# "A decreases B" must not ride on "B decreases A". Passive wording is
+# skipped because it legitimately swaps sides ("B is decreased by A").
+_EFFECT_VERB = re.compile(
+    r"\b(?:decrease|increase|reduce|raise|lower|improve|worsen|predict|cause|affect|influence|drive)s?\b")
+_PASSIVE = re.compile(r"\b(?:by|with|from|through|via|when|if|as|after|following)\b")
 
 
 def _roles_ok(statement: str, source: str) -> bool:
@@ -291,7 +298,15 @@ def _roles_ok(statement: str, source: str) -> bool:
         if not m:
             return None
         return set(_WORD.findall(norm[:m.start()])), set(_WORD.findall(norm[m.end():]))
+    def effect_sides(text):
+        norm = normalise(text)
+        m = _EFFECT_VERB.search(norm)
+        if not m or _PASSIVE.search(norm):
+            return None
+        return set(_WORD.findall(norm[:m.start()])), set(_WORD.findall(norm[m.end():]))
     a, b = sides(statement), sides(source)
+    if not a or not b:
+        a, b = effect_sides(statement), effect_sides(source)
     if not a or not b:
         return True
     left, right = a[0] - a[1], a[1] - a[0]
