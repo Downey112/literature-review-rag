@@ -831,3 +831,15 @@ def test_dropping_only_condition_rejected():
     src = ["Performance improved only when the dataset was large."]
     assert not supported("Performance improved when the dataset was large.", src)
     assert supported("Performance improved only when the dataset was large.", src)
+
+
+def test_direction_flip_hidden_by_shared_direction_word():
+    # "larger" is shared, but improves vs degrades is a flip.
+    assert not supported("The model improves with larger data.",
+                         ["The model degrades with larger data."])
+    assert not supported("The model degrades with larger data.",
+                         ["The model improves with larger data."])
+    assert supported("The model improves with larger data.",
+                     ["The model improves with larger data."])
+    assert supported("Accuracy improves with larger data.",
+                     ["Accuracy increased with larger data."])
