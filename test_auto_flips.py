@@ -75,3 +75,29 @@ def test_hypothesis_and_overstated_verbs_rejected(statement, source):
 @pytest.mark.parametrize("statement,source", LEAK_HONEST)
 def test_matching_strength_kept(statement, source):
     assert supported(statement, [source])
+
+
+DROPPED_QUALIFIER_LEAKS = [
+    ("The drug reduced mortality.",
+     "The drug was associated with reduced mortality."),
+    ("The policy increased employment by 3%.",
+     "The policy was expected to increase employment by 3%."),
+    ("The policy increased employment by 3%.",
+     "Critics claimed the policy increased employment by 3%, but this was refuted."),
+]
+DROPPED_QUALIFIER_HONEST = [
+    ("The drug was associated with reduced mortality.",
+     "The drug was associated with reduced mortality."),
+    ("The policy was expected to increase employment by 3%.",
+     "The policy was expected to increase employment by 3%."),
+]
+
+
+@pytest.mark.parametrize("statement,source", DROPPED_QUALIFIER_LEAKS)
+def test_dropped_correlation_or_expectation_rejected(statement, source):
+    assert not supported(statement, [source])
+
+
+@pytest.mark.parametrize("statement,source", DROPPED_QUALIFIER_HONEST)
+def test_kept_qualifier_still_supported(statement, source):
+    assert supported(statement, [source])
