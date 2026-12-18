@@ -1191,6 +1191,30 @@ def _labels_before_stop(line: str) -> str:
     return _TRAILING_LABELS.sub(lambda m: " " + m.group(2).strip() + m.group(1), line)
 
 
+_CMP_MORE = {"more", "larger", "greater", "higher", "bigger"}
+_CMP_NOUN = re.compile(r"\b(more|larger|greater|higher|bigger|fewer|smaller|lower|less)\s+([a-z]{3,})\b[^.]*?\bthan\b")
+
+
+def _cross_label_comparison_ok(plain: str, sources: list[str]) -> bool:
+    """'A enrolled more patients than B [E1, E2]' must match the counts the
+    two cited papers give ("80 patients" vs "90 patients"), in citing order."""
+    if len(sources) != 2 or numbers_in(plain):
+        return True
+    m = _CMP_NOUN.search(normalise(plain))
+    if not m:
+        return True
+    noun = re.escape(m.group(2))
+    counts = []
+    for source in sources:
+        hit = re.search(r"(\d[\d,]*(?:\.\d+)?)\s+(?:[a-z]+\s+)?" + noun, normalise(source))
+        if not hit:
+            return True
+        counts.append(float(hit.group(1).replace(",", "")))
+    if counts[0] == counts[1]:
+        return False
+    return (counts[0] > counts[1]) == (m.group(1) in _CMP_MORE)
+
+
 def _statement_ok(statement: str, label_texts: dict) -> bool:
     labels = []
     for group in _LABEL_GROUP.findall(statement):
@@ -1201,6 +1225,8 @@ def _statement_ok(statement: str, label_texts: dict) -> bool:
     sources = [label_texts[label] for label in known]
     plain = _LABEL_GROUP.sub(" ", statement)
     if not supported(plain, sources):
+        return False
+    if not _cross_label_comparison_ok(plain, sources):
         return False
     # With several labels, the statement's numbers must appear in the
     # sources in the order the labels are cited: 80/90 can't swap papers.

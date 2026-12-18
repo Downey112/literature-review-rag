@@ -933,3 +933,15 @@ def test_number_bounds_kept_are_accepted():
     assert supported("There were at least 40 participants.", ["There were at least 40 participants."])
     assert supported("More than 40 people took part.", ["Over 40 people took part."])
     assert supported("There were 40 participants.", ["There were 40 participants in total."])
+
+
+def test_cross_label_comparison_must_match_counts():
+    from grounding import verify_answer, NO_ANSWER
+    labels = {
+        "E1": "Paper A enrolled 80 patients and reported a 12% reduction in mortality.",
+        "E2": "Paper B enrolled 90 patients and reported no change in mortality.",
+    }
+    wrong, _ = verify_answer("Paper A enrolled more patients than Paper B [E1, E2].", labels, 2)
+    assert wrong == NO_ANSWER
+    right, _ = verify_answer("Paper A enrolled fewer patients than Paper B [E1, E2].", labels, 2)
+    assert right != NO_ANSWER
