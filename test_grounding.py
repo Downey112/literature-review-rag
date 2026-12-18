@@ -894,3 +894,23 @@ def test_group_not_credited_with_direction_of_other_group():
 def test_elided_clause_does_not_drop_honest_multi_effect_sentence():
     src = ["The drug improved survival and reduced pain in patients."]
     assert supported("The drug improved survival in patients.", src)
+
+
+@pytest.mark.parametrize("statement,source", [
+    ("The treatment was effective in the long term.", "The treatment was effective in the short term."),
+    ("The study found a strong correlation.", "The study found a weak correlation."),
+    ("The error rate was halved.", "The error rate was doubled."),
+    ("The effect was observed in both groups.", "The effect was observed in the treatment group only."),
+    ("The approach is faster.", "The approach is slower."),
+])
+def test_opposite_word_swaps_are_not_supported(statement, source):
+    assert not supported(statement, [source])
+
+
+@pytest.mark.parametrize("statement,source", [
+    ("The treatment was effective in the long term.", "The treatment was effective in the long term."),
+    ("The study found a strong correlation.", "The study found a strong correlation between age and income."),
+    ("The error rate was halved.", "The error rate was halved after retraining."),
+])
+def test_matching_words_still_supported(statement, source):
+    assert supported(statement, [source])
