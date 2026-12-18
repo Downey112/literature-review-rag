@@ -868,3 +868,10 @@ def test_to_vs_by_number_not_swapped():
     assert not supported("Cost fell by 5 dollars.", ["Cost fell to 5 dollars."])
     assert supported("Cost fell by 5 dollars.", ["Cost fell by 5 dollars in 2020."])
     assert supported("Accuracy rose from 80% to 90%.", ["Accuracy rose from 80% to 90%."])
+
+
+def test_under_vs_over_threshold_is_not_supported():
+    # "under 18" must not ride on a source that excluded patients "over 18".
+    assert not supported("Patients under 18 were excluded.", ["Patients over 18 were excluded."])
+    assert not supported("Participants over 65 were enrolled.", ["Participants under 65 were enrolled."])
+    assert supported("Patients under 18 were excluded.", ["Patients under 18 were excluded."])
