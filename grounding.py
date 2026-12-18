@@ -398,6 +398,8 @@ _HEDGES = {
     "hypothesize", "hypothesizes", "hypothesized", "hypothesise", "hypothesises",
     "hypothesised", "speculate", "speculates", "speculated", "unclear", "uncertain",
     "presumably", "conjecture", "conjectured",
+    "expected", "projected", "predicted", "forecast", "forecasted",
+    "claim", "claims", "claimed", "allegedly", "purportedly",
 }
 _CAUSAL = {
     "cause", "causes", "caused", "causing", "causal", "causally", "leads",
@@ -416,6 +418,16 @@ _CORRELATIONAL = {
 }
 
 
+_EFFECT_VERBS = {
+    "reduce", "reduces", "reduced", "reducing", "increase", "increases",
+    "increased", "increasing", "improve", "improves", "improved", "improving",
+    "lower", "lowers", "lowered", "raise", "raises", "raised", "boost",
+    "boosts", "boosted", "worsen", "worsens", "worsened", "decrease",
+    "decreases", "decreased", "enhance", "enhances", "enhanced",
+    "diminish", "diminishes", "diminished",
+}
+
+
 def _certainty_ok(statement: str, source_sentence: str) -> bool:
     """A hedged source ('may reduce') must not become a plain fact
     ('reduces'), and a correlational one ('associated with') must not
@@ -425,6 +437,11 @@ def _certainty_ok(statement: str, source_sentence: str) -> bool:
     if src & _HEDGES and not st & _HEDGES:
         return False
     if st & _CAUSAL and not src & _CAUSAL and src & _CORRELATIONAL:
+        return False
+    # "associated with reduced mortality" must not become "reduced mortality"
+    # as an action of the subject: the correlational wording must be kept.
+    if (src & _CORRELATIONAL and not src & _CAUSAL
+            and not st & _CORRELATIONAL and st & _EFFECT_VERBS):
         return False
     # Unambiguous causal words must be the paper's own, even when the
     # source is not explicitly correlational ("scored lower" is not
