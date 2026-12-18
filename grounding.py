@@ -230,7 +230,7 @@ _OPPOSITE_SETS = (
     ({"few", "fewer", "minority"}, {"most", "many", "majority"}),
     ({"placebo"}, {"drug", "treatment", "intervention"}),
     ({"recall", "sensitivity"}, {"precision"}),
-    ({"above"}, {"below"}),
+    ({"above", "over"}, {"below", "under"}),
     ({"day", "days"}, {"week", "weeks"}),
     ({"day", "days"}, {"month", "months"}),
     ({"day", "days"}, {"year", "years"}),
