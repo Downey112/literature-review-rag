@@ -685,6 +685,28 @@ def _number_direction_ok(statement: str, source_text: str) -> bool:
     return True
 
 
+def _elided_clause_ok(statement: str, source_text: str) -> bool:
+    """'Revenue grew in Europe' must not ride on 'grew in Asia and fell in
+    Europe': a bare 'fell in Europe' clause (verb + place only) points the
+    other way, so the place cannot be credited with the claim's direction."""
+    words = set(_WORD.findall(normalise(statement)))
+    up, down = bool(words & _UP), bool(words & _DOWN)
+    if up == down:
+        return True
+    same, opp = (_UP, _DOWN) if up else (_DOWN, _UP)
+    clauses = []
+    for clause in _clauses(_strip_cite_noise(_MATH.sub(" ", str(source_text)))):
+        cw = set(_WORD.findall(normalise(clause)))
+        clauses.append((content_words(clause) - same - opp, bool(cw & same), bool(cw & opp)))
+    own = content_words(statement) - same - opp
+    for word in own:
+        if any(word in rest and has_same for rest, has_same, _ in clauses):
+            continue
+        if any(word in rest and rest <= own and has_opp and not has_same for rest, has_same, has_opp in clauses):
+            return False
+    return True
+
+
 def _numbers_bound(statement: str, source_text: str) -> bool:
     """False when a word the claim ties to a number is tied to a different
     number (and not to that one) in the source: 'the model reached 80.2'
@@ -841,7 +863,7 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
         return False
     if not _trailing_bound(statement, source_text) or not _number_direction_ok(statement, source_text):
         return False
-    if not _next_noun_ok(statement, source_text):
+    if not _next_noun_ok(statement, source_text) or not _elided_clause_ok(statement, source_text):
         return False
     if not _unit_words_ok(statement, source_text) or not _metrics_ok(statement, source_text):
         return False

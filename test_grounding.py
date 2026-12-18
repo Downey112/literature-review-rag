@@ -875,3 +875,22 @@ def test_under_vs_over_threshold_is_not_supported():
     assert not supported("Patients under 18 were excluded.", ["Patients over 18 were excluded."])
     assert not supported("Participants over 65 were enrolled.", ["Participants under 65 were enrolled."])
     assert supported("Patients under 18 were excluded.", ["Patients under 18 were excluded."])
+
+
+def test_place_not_credited_with_direction_of_other_place():
+    src = ["Revenue grew 10% in Asia and fell in Europe."]
+    assert not supported("Revenue grew 10% in Europe.", src)
+    assert not supported("Revenue grew in Europe.", src)
+    assert supported("Revenue grew 10% in Asia.", src)
+    assert supported("Revenue fell in Europe.", src)
+
+
+def test_group_not_credited_with_direction_of_other_group():
+    src = ["Anxiety decreased in the control group and increased in the intervention group."]
+    assert not supported("Anxiety decreased in the intervention group.", src)
+    assert supported("Anxiety decreased in the control group.", src)
+
+
+def test_elided_clause_does_not_drop_honest_multi_effect_sentence():
+    src = ["The drug improved survival and reduced pain in patients."]
+    assert supported("The drug improved survival in patients.", src)
