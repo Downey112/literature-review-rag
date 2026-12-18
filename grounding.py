@@ -728,6 +728,35 @@ def _numbers_bound(statement: str, source_text: str) -> bool:
     return True
 
 
+_LOWER_BOUND = r"at least|no fewer than|no less than|more than|greater than|over|above|exceeding|minimum of|min of"
+_UPPER_BOUND = r"at most|no more than|up to|fewer than|less than|under|below|maximum of|max of"
+_BOUND_NUMBER = re.compile(
+    rf"(?:(?P<lo>\b(?:{_LOWER_BOUND}))|(?P<hi>\b(?:{_UPPER_BOUND})))?\s*[$€£]?\s*"
+    r"(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)"
+)
+
+
+def _bound_kinds(text: str) -> dict[str, set[str]]:
+    """For each number: which of 'lo' (at least), 'hi' (at most) or 'none'
+    (stated plainly) it is written with."""
+    kinds: dict[str, set[str]] = {}
+    for m in _BOUND_NUMBER.finditer(_strip_cite_noise(text)):
+        kind = "lo" if m.group("lo") else "hi" if m.group("hi") else "none"
+        kinds.setdefault(_canon_number(m.group("num")), set()).add(kind)
+    return kinds
+
+
+def _bounds_ok(statement: str, source_text: str) -> bool:
+    """'at most 40' must not become '40', 'at least 40' or 'over 40' must
+    not become 'under 40': a bound on a number is part of the fact."""
+    source = _bound_kinds(source_text)
+    for number, kinds in _bound_kinds(statement).items():
+        have = source.get(number)
+        if have and not kinds <= have:
+            return False
+    return True
+
+
 _UNIT_NUMBER = re.compile(
     r"([$€£])?\s?(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)(\s?%|\s?percent\b|\s?per cent\b)?"
 )
@@ -865,7 +894,7 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
         return False
     if not _numbers_bound(statement, source_text) or not _units_ok(statement, source_text):
         return False
-    if not _swapped_head_ok(statement, source_text):
+    if not _swapped_head_ok(statement, source_text) or not _bounds_ok(statement, source_text):
         return False
     if not _trailing_bound(statement, source_text) or not _number_direction_ok(statement, source_text):
         return False

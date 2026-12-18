@@ -914,3 +914,22 @@ def test_opposite_word_swaps_are_not_supported(statement, source):
 ])
 def test_matching_words_still_supported(statement, source):
     assert supported(statement, [source])
+
+
+def test_number_bounds_cannot_be_dropped_or_flipped():
+    from grounding import supported
+    leaks = [
+        ("Participants numbered 40.", "Participants numbered at most 40."),
+        ("Participants numbered 40.", "Participants numbered at least 40."),
+        ("Over 40 participants joined.", "Fewer than 40 participants joined."),
+        ("Costs were 5 dollars.", "Costs were up to 5 dollars."),
+    ]
+    for statement, source in leaks:
+        assert not supported(statement, [source]), statement
+
+
+def test_number_bounds_kept_are_accepted():
+    from grounding import supported
+    assert supported("There were at least 40 participants.", ["There were at least 40 participants."])
+    assert supported("More than 40 people took part.", ["Over 40 people took part."])
+    assert supported("There were 40 participants.", ["There were 40 participants in total."])
