@@ -981,3 +981,16 @@ def test_swapped_roles_for_impair_style_verbs_are_rejected():
     assert not supported("Exercise prevents depression.", ["Depression prevents exercise."])
     assert not supported("Stress weakens immunity.", ["Immunity weakens stress."])
     assert supported("Sleep deprivation impairs memory.", ["Sleep deprivation impairs memory."])
+
+
+def test_absolute_intensifiers_cannot_replace_softer_words():
+    from grounding import supported
+    assert not supported("Prior work has completely ignored rural populations.",
+                         ["Prior work has largely ignored rural populations."])
+    assert not supported("The drug fully eliminates symptoms.", ["The drug reduces symptoms."])
+    assert not supported("Results were entirely consistent across sites.",
+                         ["Results were mostly consistent across sites."])
+    assert not supported("The effect is exclusively found in adults.",
+                         ["The effect is found in adults."])
+    assert supported("Prior work has completely ignored rural populations.",
+                     ["Prior work has completely ignored rural populations."])
