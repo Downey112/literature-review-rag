@@ -374,6 +374,9 @@ _STRONG = {
     "prove", "proves", "proved", "proven", "eliminate", "eliminates",
     "eliminated", "guarantee", "guarantees", "guaranteed",
     "prevents", "prevented", "cures", "cured",
+    # absolute intensifiers: "largely ignored" is not "completely ignored"
+    "completely", "entirely", "totally", "fully", "wholly", "universally",
+    "invariably", "perfectly", "absolutely", "exclusively",
 }
 
 
