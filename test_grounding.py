@@ -963,3 +963,13 @@ def test_causal_honest_paraphrases_still_pass():
     assert supported("Stress leads to insomnia.", ["Stress leads to insomnia in adults."])
     assert supported("Inactivity causes obesity.", ["Obesity is caused by inactivity."])
     assert supported("Obesity is caused by inactivity.", ["Inactivity causes obesity."])
+
+
+def test_unaffected_must_not_ride_on_sensitive():
+    assert not supported("The method is unaffected by noise.", ["The method is sensitive to noise."])
+    assert not supported("The method is sensitive to noise.", ["The method is unaffected by noise."])
+    assert not supported("The model is invariant to rotation.", ["The model is fragile under rotation."])
+
+
+def test_unaffected_honest_paraphrase_passes():
+    assert supported("The method is unaffected by noise.", ["The method is unaffected by noise levels."])

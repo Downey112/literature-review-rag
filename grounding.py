@@ -253,7 +253,7 @@ _OPPOSITE_SETS = (
     ({"human", "humans"}, {"rat", "rats", "mice", "mouse", "monkeys", "animals"}),
     ({"teacher", "teachers"}, {"student", "students", "pupils"}),
     ({"well", "good"}, {"poorly", "poor", "badly"}),
-    ({"robust", "robustness", "stable", "reliable"},
+    ({"robust", "robustness", "stable", "reliable", "unaffected", "invariant", "immune"},
      {"sensitive", "fragile", "unstable", "brittle", "unreliable"}),
     ({"necessary", "required", "essential"}, {"sufficient"}),
     ({"persisted", "persist", "persists", "persisting", "sustained", "lasted"},
