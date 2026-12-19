@@ -291,8 +291,10 @@ _COMPARATOR = re.compile(r"\b(?:outperform\w*|beat|beats|exceed\w*|surpass\w*|th
 # "A decreases B" must not ride on "B decreases A". Passive wording is
 # skipped because it legitimately swaps sides ("B is decreased by A").
 _EFFECT_VERB = re.compile(
-    r"\b(?:decrease|increase|reduce|raise|lower|improve|worsen|predict|cause|affect|influence|drive)s?\b")
-_PASSIVE = re.compile(r"\b(?:by|with|from|through|via|when|if|as|after|following)\b")
+    r"\b(?:(?:decrease|increase|reduce|raise|lower|improve|worsen|predict|cause|affect|influence|drive)(?:s|d)?"
+    r"|(?:lead|leads|led) to|(?:result|results|resulted) in|(?:contribute|contributes|contributed) to)\b")
+_PASSIVE = re.compile(r"\b(?:with|from|through|via|when|if|as|after|following)\b")
+_BY_PASSIVE = re.compile(r"\b(?:is|are|was|were|been|being)\s+(?:\w+\s+)?\w+ed by\b")
 
 
 def _roles_ok(statement: str, source: str) -> bool:
@@ -309,7 +311,11 @@ def _roles_ok(statement: str, source: str) -> bool:
         m = _EFFECT_VERB.search(norm)
         if not m or _PASSIVE.search(norm):
             return None
-        return set(_WORD.findall(norm[:m.start()])), set(_WORD.findall(norm[m.end():]))
+        left, right = set(_WORD.findall(norm[:m.start()])), set(_WORD.findall(norm[m.end():]))
+        if _BY_PASSIVE.search(norm):  # "B is caused by A" means "A causes B"
+            right = set(_WORD.findall(norm[m.end():].replace("by ", "", 1)))
+            left, right = right, left
+        return left, right
     a, b = sides(statement), sides(source)
     if not a or not b:
         a, b = effect_sides(statement), effect_sides(source)
