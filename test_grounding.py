@@ -994,3 +994,9 @@ def test_absolute_intensifiers_cannot_replace_softer_words():
                          ["The effect is found in adults."])
     assert supported("Prior work has completely ignored rural populations.",
                      ["Prior work has completely ignored rural populations."])
+
+
+def test_compared_against_side_cannot_become_the_subject():
+    src = "Patients in the treatment group had higher scores than the control group."
+    assert not supported("Patients in the control group had higher scores.", [src])
+    assert supported("Patients in the treatment group had higher scores.", [src])

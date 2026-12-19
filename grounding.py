@@ -319,6 +319,18 @@ def _roles_ok(statement: str, source: str) -> bool:
             left, right = right, left
         return left, right
     a, b = sides(statement), sides(source)
+    if not a and b:
+        # "Control had higher scores" must not ride on "Treatment had higher
+        # scores than control": only the compared-against side is named.
+        s_words = content_words(statement)
+        only_left, only_right = content_words(" ".join(b[0] - b[1])), content_words(" ".join(b[1] - b[0]))
+        degree = {"higher", "lower", "more", "less", "fewer", "greater", "better", "worse",
+                  "larger", "smaller", "faster", "slower"}
+        # the claim keeps the comparison word and the compared-against name,
+        # but drops the name the source put on the winning side
+        if (s_words & only_right and s_words & degree and only_left & s_words & degree
+                and only_left - s_words - degree):
+            return False
     if not a or not b:
         a, b = effect_sides(statement), effect_sides(source)
     if not a or not b:
