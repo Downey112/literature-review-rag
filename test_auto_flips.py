@@ -101,3 +101,14 @@ def test_dropped_correlation_or_expectation_rejected(statement, source):
 @pytest.mark.parametrize("statement,source", DROPPED_QUALIFIER_HONEST)
 def test_kept_qualifier_still_supported(statement, source):
     assert supported(statement, [source])
+
+
+def test_risk_factor_direction_swap_rejected():
+    source = "Dementia is a risk factor for depression."
+    assert not supported("Depression is a risk factor for dementia.", [source])
+    assert not supported("Anxiety is a predictor of burnout.", ["Burnout is a predictor of anxiety."])
+
+
+def test_risk_factor_same_direction_still_supported():
+    assert supported("Smoking is a risk factor for cancer.", ["Smoking is a risk factor for cancer."])
+    assert supported("Obesity is a risk factor for diabetes.", ["In this cohort, obesity is a risk factor for diabetes."])
