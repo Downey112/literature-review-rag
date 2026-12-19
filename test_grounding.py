@@ -945,3 +945,21 @@ def test_cross_label_comparison_must_match_counts():
     assert wrong == NO_ANSWER
     right, _ = verify_answer("Paper A enrolled fewer patients than Paper B [E1, E2].", labels, 2)
     assert right != NO_ANSWER
+
+
+def test_causal_role_swap_with_lead_to_and_passive_is_rejected():
+    from grounding import supported
+    for s, src in [
+        ("Stress leads to insomnia.", "Insomnia leads to stress."),
+        ("Inflation results in unemployment.", "Unemployment results in inflation."),
+        ("Obesity is caused by inactivity.", "Inactivity is caused by obesity."),
+        ("Smoking contributed to cancer.", "Cancer contributed to smoking."),
+    ]:
+        assert not supported(s, [src]), s
+
+
+def test_causal_honest_paraphrases_still_pass():
+    from grounding import supported
+    assert supported("Stress leads to insomnia.", ["Stress leads to insomnia in adults."])
+    assert supported("Inactivity causes obesity.", ["Obesity is caused by inactivity."])
+    assert supported("Obesity is caused by inactivity.", ["Inactivity causes obesity."])
