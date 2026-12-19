@@ -973,3 +973,11 @@ def test_unaffected_must_not_ride_on_sensitive():
 
 def test_unaffected_honest_paraphrase_passes():
     assert supported("The method is unaffected by noise.", ["The method is unaffected by noise levels."])
+
+
+def test_swapped_roles_for_impair_style_verbs_are_rejected():
+    from grounding import supported
+    assert not supported("Sleep deprivation impairs memory.", ["Memory impairs sleep deprivation."])
+    assert not supported("Exercise prevents depression.", ["Depression prevents exercise."])
+    assert not supported("Stress weakens immunity.", ["Immunity weakens stress."])
+    assert supported("Sleep deprivation impairs memory.", ["Sleep deprivation impairs memory."])
