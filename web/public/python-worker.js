@@ -1,6 +1,12 @@
 /* Classic worker: serial JSON RPC, tab-memory only, no LLM/network proxy. */
 'use strict';
-const INDEX='https://cdn.jsdelivr.net/pyodide/v0.29.3/full/';
+// Self-hosted Pyodide 0.29.3 vendored into web/public/vendor/pyodide/ (and copied to web/dist)
+// by web/build/prepare.py (pinned hashes in web/build/vendor.lock.json; packages checked
+// against pyodide-lock.json). The package list below must match PYODIDE_PACKAGES there.
+// Resolved from moduleBase at initialization time (not at import), so a harness
+// that importScripts this file and then reassigns moduleBase (web/spike/bridge-worker.js)
+// loads web/public/vendor/pyodide/ instead of a non-existent web/spike/vendor/pyodide/.
+const pyodideIndex=()=>new URL('../vendor/pyodide/',moduleBase).href;
 const PYODIDE_SHA='718d40f1c015dd25ec724cc8fc4e2325d6a45a92ae225121ff6953f224a16f72';
 const WHEELS=[
   [
@@ -38,12 +44,13 @@ const progress=(id,stage)=>postMessage({id,type:'progress',stage});
 async function get(url){const response=await fetch(url);if(!response.ok)throw Error(`HTTP ${response.status}: ${url}`);return new Uint8Array(await response.arrayBuffer());}
 async function initialize(id){
   progress(id,'Loading Python runtime');
+  const index=pyodideIndex();
   if(typeof loadPyodide!=='function'){
-    const bytes=await verified(INDEX+'pyodide.js',PYODIDE_SHA);
+    const bytes=await verified(index+'pyodide.js',PYODIDE_SHA);
     const url=URL.createObjectURL(new Blob([bytes],{type:'text/javascript'}));
     try{importScripts(url);}finally{URL.revokeObjectURL(url);}
   }
-  py=await loadPyodide({indexURL:INDEX});
+  py=await loadPyodide({indexURL:index});
   progress(id,'Loading data and export libraries');
   await py.loadPackage(['typing-extensions','wcwidth','lxml','pandas','micropip']);
   const paths=[];

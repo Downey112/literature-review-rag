@@ -22,3 +22,6 @@ __pycache__/
 /web/spike/upstream-*
 /web/spike/bridge-native.local.json
 /web/spike/rpc-network.json
+/.wrangler/
+/CLOUDFLARE-HANDOFF.md
+/web/spike/baseline.py
