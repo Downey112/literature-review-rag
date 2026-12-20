@@ -1034,3 +1034,9 @@ def test_symbolic_inequality_flip_is_rejected():
 def test_symbolic_inequality_honest_paraphrase_is_kept():
     assert supported("The main effect had p < 0.05.", ["The main effect had p < 0.05."])
     assert supported("Accuracy was > 90%.", ["Accuracy was > 90%."])
+
+
+def test_counted_thing_cannot_be_swapped_for_another():
+    assert not supported("The model was trained on 1M images.", ["The model was trained on 1M tokens."])
+    assert not supported("The model used 5 layers.", ["The model used 5 epochs."])
+    assert supported("The model was trained on 1M images.", ["The model was trained on 1M images."])

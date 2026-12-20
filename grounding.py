@@ -672,6 +672,13 @@ def _next_nouns(text: str) -> dict[str, set[str]]:
     return out
 
 
+_DATA_UNITS = {
+    "token", "image", "sample", "sentence", "document", "word", "parameter",
+    "pixel", "frame", "class", "layer", "epoch", "query", "feature",
+    "neuron", "video", "gene", "graph", "node", "question", "example",
+}
+
+
 def _next_noun_ok(statement: str, source_text: str) -> bool:
     """'120 women' cannot ride on '120 participants, 60 women': the word
     right after a number in the claim must not be the paper's label for a
@@ -683,6 +690,10 @@ def _next_noun_ok(statement: str, source_text: str) -> bool:
             continue  # the paper gives this number no label to contradict
         for word in words - mine:
             if any(word in w for n, w in theirs.items() if n != number):
+                return False
+            # '1M images' cannot ride on '1M tokens': the claim names a
+            # thing the paper never mentions where the paper names another.
+            if word in _DATA_UNITS and mine & _DATA_UNITS and word not in mine:
                 return False
     return True
 
