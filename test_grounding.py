@@ -1000,3 +1000,10 @@ def test_compared_against_side_cannot_become_the_subject():
     src = "Patients in the treatment group had higher scores than the control group."
     assert not supported("Patients in the control group had higher scores.", [src])
     assert supported("Patients in the treatment group had higher scores.", [src])
+
+
+def test_spelled_number_must_match_source():
+    src = "Results were replicated in two countries."
+    assert not supported("Results were replicated in three countries.", [src])
+    assert supported("Results were replicated in two countries.", [src])
+    assert supported("Results were replicated in three countries.", ["Results were replicated in three countries."])

@@ -909,11 +909,33 @@ def _swapped_head_ok(statement: str, source_text: str) -> bool:
     return True
 
 
+_NUMBER_WORDS = {
+    "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7",
+    "eight": "8", "nine": "9", "ten": "10", "eleven": "11", "twelve": "12",
+    "twenty": "20", "thirty": "30", "forty": "40", "fifty": "50", "hundred": "100",
+}
+
+
+def _number_words_ok(statement: str, source_text: str) -> bool:
+    """A spelled-out count ('three countries') must be in the source, as a
+    word or as digits: 'three' must not ride on a source that says 'two'."""
+    source_norm = normalise(source_text)
+    source_words = set(_WORD.findall(source_norm))
+    source_nums = numbers_in(source_text)
+    for word in _WORD.findall(normalise(_strip_cite_noise(statement))):
+        digit = _NUMBER_WORDS.get(word)
+        if digit and word not in source_words and digit not in source_nums:
+            return False
+    return True
+
+
 def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> bool:
     """True only if the sources contain the statement's numbers, quoted
     phrases and most of its content words."""
     source_text = " ".join(str(s) for s in sources)
     if not numbers_in(statement) <= numbers_in(source_text):
+        return False
+    if not _number_words_ok(statement, source_text):
         return False
     if not _numbers_bound(statement, source_text) or not _units_ok(statement, source_text):
         return False
