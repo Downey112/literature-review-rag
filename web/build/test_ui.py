@@ -246,6 +246,7 @@ def main():
             check('edited text shown', INJECTION in page.inner_text('#matrix-body'))
             page.screenshot(path=str(out / 'desktop-matrix-light.png'), full_page=True)
             page.emulate_media(color_scheme='dark')
+            page.wait_for_timeout(350)  # capture the settled theme, not the colour transition
             page.screenshot(path=str(out / 'desktop-matrix-dark.png'), full_page=True)
             page.emulate_media(color_scheme='light')
 
