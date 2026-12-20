@@ -685,11 +685,11 @@
     if (!row || !item) return;
     $('ev-kicker').textContent = `${field === 'Research Gap' ? 'Research gap' : field} · page ${item.page}`;
     $('ev-title').textContent = isUnknown(row.Title) ? row.Source_file : row.Title;
-    $('ev-body').replaceChildren(
+    $('ev-body').replaceChildren(...[
       el('p', { class: 'ev-label', text: 'Quote from the paper' }),
       el('blockquote', { class: 'ev-quote' }, el('p', { text: item.quote }), el('footer', { text: `Page ${item.page} of ${row.Source_file}` })),
       item.claim.trim() !== item.quote.trim() ? el('p', { class: 'ev-label', text: 'Statement in the matrix' }) : null,
-      item.claim.trim() !== item.quote.trim() ? el('p', { text: item.claim }) : null);
+      item.claim.trim() !== item.quote.trim() ? el('p', { text: item.claim }) : null].filter(Boolean));
     $('evidence-dialog').showModal();
   }
 

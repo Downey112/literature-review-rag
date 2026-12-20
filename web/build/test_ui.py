@@ -226,6 +226,7 @@ def main():
                 page.locator(PAGE_REF).first.click()
                 page.wait_for_selector('#evidence-dialog[open]')
                 quote = page.inner_text('#ev-body blockquote p')
+                check('no null placeholder in quote dialog', 'null' not in page.inner_text('#evidence-dialog').lower())
                 check('evidence dialog shows a quote of 8+ words', len(quote.split()) >= 8, quote)
                 # DOM text, not rendered text: the kicker is upper-cased by CSS (text-transform).
                 kicker = page.text_content('#ev-kicker') or ''
@@ -245,6 +246,7 @@ def main():
             check('edited text shown', INJECTION in page.inner_text('#matrix-body'))
             page.screenshot(path=str(out / 'desktop-matrix-light.png'), full_page=True)
             page.emulate_media(color_scheme='dark')
+            page.wait_for_timeout(350)  # capture the settled theme, not the colour transition
             page.screenshot(path=str(out / 'desktop-matrix-dark.png'), full_page=True)
             page.emulate_media(color_scheme='light')
 
