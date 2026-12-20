@@ -1,0 +1,68 @@
+name: RapidFuzz browser WASM spike
+
+on:
+  push:
+    branches: [feat/cloudflare]
+    paths:
+      - .github/workflows/rapidfuzz-browser-spike.yml
+      - web/spike/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/feat/cloudflare'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Capture native baseline
+        run: |
+          set -euo pipefail
+          python -m pip install pytest 'rapidfuzz==3.14.7'
+          python web/spike/baseline_runner.py
+          mkdir -p "$RUNNER_TEMP/rapidfuzz-browser-spike"
+          cp web/spike/native-baseline.json "$RUNNER_TEMP/rapidfuzz-browser-spike/"
+      - name: Download and verify unchanged source
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 'https://files.pythonhosted.org/packages/9a/60/4556b7bbb1481b7dd6e74c5d6cade032a50eb9f85e755f006d7d9ab474f0/rapidfuzz-3.14.7.tar.gz' -o "$RUNNER_TEMP/rapidfuzz.tar.gz"
+          echo "a4d1f23f117ba0a74ad0fa68451fe0b823900554231370b9d1e6d5fb2642deec  $RUNNER_TEMP/rapidfuzz.tar.gz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/rapidfuzz-src"
+          tar -xzf "$RUNNER_TEMP/rapidfuzz.tar.gz" -C "$RUNNER_TEMP/rapidfuzz-src" --strip-components=1
+      - name: Install cross-build environment
+        id: emsdk
+        run: |
+          set -euo pipefail
+          python -m pip install 'pyodide-build==0.30.0'
+          cd "$RUNNER_TEMP/rapidfuzz-src"
+          pyodide xbuildenv install --url https://github.com/pyodide/pyodide/releases/download/0.29.3/xbuildenv-0.29.3.tar.bz2
+          version="$(pyodide config get emscripten_version)"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ steps.emsdk.outputs.version }}
+      - name: Build mandatory C++ extension
+        env:
+          RAPIDFUZZ_BUILD_EXTENSION: '1'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/rapidfuzz-src"
+          pyodide build
+          python "$GITHUB_WORKSPACE/web/spike/package_wheel.py" dist "$RUNNER_TEMP/rapidfuzz-browser-spike/wheels" LICENSE
+      - name: Upload test artifacts only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapidfuzz-browser-spike-${{ github.run_id }}
+          path: ${{ runner.temp }}/rapidfuzz-browser-spike/
+          if-no-files-found: error
+          retention-days: 7

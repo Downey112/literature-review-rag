@@ -1,0 +1,13 @@
+# Cloudflare Pages static headers. One rule per header: overlapping CSP rules would be comma-joined.
+# blob: in script-src is only for the worker's importScripts of the SHA-256-verified pyodide.js.
+# 'wasm-unsafe-eval' lets Pyodide compile WebAssembly; no 'unsafe-eval', no inline script or style.
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self'; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Cross-Origin-Opener-Policy: same-origin
+  X-Frame-Options: DENY
+
+/vendor/*
+  Cache-Control: public, max-age=86400
