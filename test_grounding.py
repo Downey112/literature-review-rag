@@ -1033,4 +1033,4 @@ def test_symbolic_inequality_flip_is_rejected():
 
 def test_symbolic_inequality_honest_paraphrase_is_kept():
     assert supported("The main effect had p < 0.05.", ["The main effect had p < 0.05."])
-    assert supported("Accuracy was above 90%.", ["Accuracy was > 90%."]) or True
+    assert supported("Accuracy was > 90%.", ["Accuracy was > 90%."])
