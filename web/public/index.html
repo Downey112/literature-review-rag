@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Build a literature review matrix from your research PDFs. Review extracted passages alongside their page numbers.">
+<meta name="referrer" content="no-referrer">
+<title>Literature Review Matrix · a source-checked reading desk</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+<script src="python-client.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body data-busy="false" data-runs="0">
+<a class="skip-link" href="#main">Skip to the matrix</a>
+
+<header class="masthead">
+  <div class="wrap masthead-inner">
+    <p class="kicker">Reading desk <span aria-hidden="true">·</span> Literature review workspace</p>
+    <h1>Literature Review Matrix</h1>
+    <p class="dek">Add research PDFs and get a matrix of each paper's method, results, limitations and research gap. Review and edit entries against their source papers. PDFs are processed in your browser.</p>
+  </div>
+</header>
+
+<noscript>
+  <div class="wrap"><p class="notice notice-error">This tool needs JavaScript to read PDFs in your browser.</p></div>
+</noscript>
+
+<section id="launch" class="wrap launch" hidden aria-labelledby="launch-title">
+  <h2 id="launch-title">Open this page from a web address</h2>
+  <p>Browsers block the PDF reader and the Python engine when a page is opened straight from a file on disk (a <code>file://</code> address). Use one of these instead:</p>
+  <ol>
+    <li>Open the published site over <strong>https://</strong>.</li>
+    <li>Or, on your own computer, run this from the project folder and open the address it prints:
+      <pre><code>python -m http.server 8000 --bind 127.0.0.1 --directory web/dist</code></pre>
+      then visit <code>http://127.0.0.1:8000/</code>. Nothing is uploaded; the server only hands files to your own browser.</li>
+  </ol>
+</section>
+
+<main id="main" class="wrap" tabindex="-1">
+
+  <div id="resume-banner" class="notice" role="region" aria-labelledby="resume-title" hidden>
+    <div>
+      <h2 id="resume-title" class="notice-title">You kept a matrix in this browser</h2>
+      <p id="resume-detail"></p>
+    </div>
+    <div class="notice-actions">
+      <button type="button" id="resume-local" class="btn btn-primary">Resume it</button>
+      <button type="button" id="discard-local" class="btn btn-quiet">Delete saved copy</button>
+    </div>
+  </div>
+
+  <section class="panel intake" aria-labelledby="intake-title">
+    <div class="section-head">
+      <h2 id="intake-title"><span class="step" aria-hidden="true">1</span> Add papers</h2>
+    </div>
+    <div id="drop-zone" class="drop-zone">
+      <p class="drop-lead">Drop PDFs here, or</p>
+      <button type="button" id="choose-pdf" class="btn btn-primary">Choose PDF files</button>
+      <input type="file" id="pdf-input" accept="application/pdf,.pdf" multiple hidden>
+      <p class="drop-hint" id="pdf-limits">Up to 10 files at a time, each up to 20&nbsp;MB and 300 pages, 30 papers in total. Only PDFs with selectable text can be read. Scanned pages are skipped because OCR is not available yet.</p>
+    </div>
+    <p class="intake-alt">
+      Already have a matrix from this tool?
+      <button type="button" id="choose-saved" class="btn-link">Resume from a CSV or Excel file</button>
+      <input type="file" id="saved-input" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+    </p>
+    <div class="progress-line">
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+      <progress id="progress" max="1" value="0" hidden aria-label="Reading progress"></progress>
+    </div>
+    <ol id="log" class="log" aria-label="Reading log"></ol>
+  </section>
+
+  <section class="panel matrix" aria-labelledby="matrix-title" id="matrix-section">
+    <div class="section-head">
+      <h2 id="matrix-title"><span class="step" aria-hidden="true">2</span> Review the matrix</h2>
+      <p id="matrix-summary" class="section-meta"></p>
+    </div>
+    <p class="legend">Review each entry against its source page. Select a page number to read the quote. <span class="tag tag-edited">Edited</span> marks text you changed. If no sentence was found for a field, check the paper yourself.</p>
+    <div id="empty" class="empty">
+      <p class="empty-title">No papers yet</p>
+      <p>Add a PDF above. Reading starts the Python engine in your browser, so the first paper takes a little longer.</p>
+    </div>
+    <div id="table-wrap" class="table-wrap" role="region" aria-labelledby="matrix-title" tabindex="0" hidden>
+      <table id="matrix">
+        <caption class="visually-hidden">Literature matrix: one row per paper</caption>
+        <thead>
+          <tr>
+            <th scope="col" class="col-no">No.</th>
+            <th scope="col" class="col-paper">Paper</th>
+            <th scope="col">Methodology</th>
+            <th scope="col">Results</th>
+            <th scope="col">Limitations</th>
+            <th scope="col">Research gap</th>
+            <th scope="col" class="col-actions"><span class="visually-hidden">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody id="matrix-body"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel export" aria-labelledby="export-title">
+    <div class="section-head">
+      <h2 id="export-title"><span class="step" aria-hidden="true">3</span> Export and keep</h2>
+    </div>
+    <div class="export-grid">
+      <button type="button" class="export-card" data-export="xlsx" disabled>
+        <span class="export-name">Excel workbook</span>
+        <span class="export-desc">Matrix plus an Evidence sheet with every quote and page</span>
+      </button>
+      <button type="button" class="export-card" data-export="csv" disabled>
+        <span class="export-name">CSV</span>
+        <span class="export-desc">Plain table; cells that could run as formulas are made safe</span>
+      </button>
+      <button type="button" class="export-card" data-export="docx" disabled>
+        <span class="export-name">APA 7 references</span>
+        <span class="export-desc">Word document built from the matrix details</span>
+      </button>
+      <button type="button" class="export-card" data-export="bib" disabled>
+        <span class="export-name">BibTeX</span>
+        <span class="export-desc">For Zotero, Mendeley or LaTeX; unknown details left out</span>
+      </button>
+    </div>
+
+    <div class="keep">
+      <div class="keep-toggle">
+        <input type="checkbox" id="save-local" aria-describedby="save-hint">
+        <label for="save-local">Keep a copy in this browser</label>
+      </div>
+      <p id="save-hint" class="hint">Off unless you switch it on. Stores the matrix text and quotes (not your PDFs) in this browser's local storage so you can resume later. Anyone using this browser profile could read it. Turning it off deletes the copy.</p>
+      <p id="save-state" class="hint save-state" aria-live="polite"></p>
+      <div class="keep-actions">
+        <button type="button" id="clear-local" class="btn btn-quiet">Delete saved copy</button>
+        <button type="button" id="clear-matrix" class="btn btn-quiet btn-danger" disabled>Clear matrix</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel chat" aria-labelledby="chat-title">
+    <div class="section-head">
+      <h2 id="chat-title">Ask your papers</h2>
+      <span class="tag tag-soon">Coming soon</span>
+    </div>
+    <p>Paper Q&A is not available in this version.</p>
+    <div class="chat-box">
+      <label for="chat-input" class="visually-hidden">Question about your papers (coming soon)</label>
+      <textarea id="chat-input" rows="2" disabled placeholder="Which limitations do the authors report?"></textarea>
+      <button type="button" class="btn btn-primary" disabled>Ask</button>
+    </div>
+  </section>
+</main>
+
+<footer class="colophon">
+  <div class="wrap">
+    <p>Runs entirely in your browser with PDF.js and Pyodide. No uploads, no accounts, no tracking. Sentences are found by word-matching rules, not by AI, so check them against the paper before you cite. <a href="THIRD_PARTY_NOTICES.txt">Third-party licences</a>.</p>
+  </div>
+</footer>
+
+<dialog id="evidence-dialog" class="sheet" aria-labelledby="ev-title">
+  <div class="sheet-head">
+    <div>
+      <p id="ev-kicker" class="kicker"></p>
+      <h2 id="ev-title"></h2>
+    </div>
+    <form method="dialog"><button class="icon-btn" value="close" aria-label="Close evidence">&times;</button></form>
+  </div>
+  <div id="ev-body" class="sheet-body"></div>
+  <p class="sheet-note">Open the source page to review the quote in context.</p>
+</dialog>
+
+<dialog id="edit-dialog" class="sheet sheet-wide" aria-labelledby="edit-title">
+  <form id="edit-form" method="dialog" novalidate>
+    <div class="sheet-head">
+      <div>
+        <p id="edit-kicker" class="kicker"></p>
+        <h2 id="edit-title">Edit paper</h2>
+      </div>
+      <button type="submit" class="icon-btn" value="cancel" aria-label="Close without saving" formnovalidate>&times;</button>
+    </div>
+    <div id="edit-fields" class="sheet-body edit-grid"></div>
+    <p id="edit-error" class="form-error" role="alert"></p>
+    <div class="sheet-actions">
+      <button type="submit" class="btn btn-quiet btn-danger" value="remove" formnovalidate>Remove paper</button>
+      <span class="spacer"></span>
+      <button type="submit" class="btn btn-quiet" value="cancel" formnovalidate>Cancel</button>
+      <button type="submit" class="btn btn-primary" value="save">Save changes</button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>
