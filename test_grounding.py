@@ -1023,3 +1023,14 @@ def test_head_count_cannot_ride_on_data_items():
 
 def test_head_count_still_matches_people():
     assert supported("The study enrolled 500 participants.", ["The study enrolled 500 participants."])
+
+
+def test_symbolic_inequality_flip_is_rejected():
+    assert not supported("p < 0.05 for the main effect.", ["p > 0.05 for the main effect."])
+    assert not supported("Accuracy was > 90%.", ["Accuracy was < 90%."])
+    assert not supported("Error was ≥ 5 points.", ["Error was ≤ 5 points."])
+
+
+def test_symbolic_inequality_honest_paraphrase_is_kept():
+    assert supported("The main effect had p < 0.05.", ["The main effect had p < 0.05."])
+    assert supported("Accuracy was > 90%.", ["Accuracy was > 90%."])
