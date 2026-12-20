@@ -1007,3 +1007,9 @@ def test_spelled_number_must_match_source():
     assert not supported("Results were replicated in three countries.", [src])
     assert supported("Results were replicated in two countries.", [src])
     assert supported("Results were replicated in three countries.", ["Results were replicated in three countries."])
+
+
+def test_against_qualifier_cannot_be_swapped():
+    src = "The vaccine is 90% effective against mild disease."
+    assert not supported("The vaccine is 90% effective against severe disease.", [src])
+    assert supported("The vaccine is 90% effective against mild disease.", [src])

@@ -929,6 +929,24 @@ def _number_words_ok(statement: str, source_text: str) -> bool:
     return True
 
 
+_AGAINST = re.compile(r"\bagainst\s+((?:[\w-]+\s+){0,2}[\w-]+)", re.I)
+
+
+def _against_ok(statement: str, source_text: str) -> bool:
+    """'90% effective against severe disease' cannot ride on '...against
+    mild disease': when the paper names what the result holds against,
+    the claim's first word after 'against' must be one of the paper's."""
+    theirs = _AGAINST.findall(normalise(source_text))
+    if not theirs:
+        return True
+    source_words = content_words(source_text)
+    for phrase in _AGAINST.findall(normalise(statement)):
+        words = [w for w in _WORD.findall(phrase) if content_words(w)]
+        if words and not content_words(words[0]) <= source_words:
+            return False
+    return True
+
+
 def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> bool:
     """True only if the sources contain the statement's numbers, quoted
     phrases and most of its content words."""
@@ -948,6 +966,8 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
     if not _unit_words_ok(statement, source_text) or not _metrics_ok(statement, source_text):
         return False
     if not _points_ok(statement, source_text) or not _to_by_ok(statement, source_text):
+        return False
+    if not _against_ok(statement, source_text):
         return False
     source_norm = normalise(source_text)
     for match in _DOUBLE_QUOTE.finditer(statement):
