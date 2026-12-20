@@ -1013,3 +1013,13 @@ def test_against_qualifier_cannot_be_swapped():
     src = "The vaccine is 90% effective against mild disease."
     assert not supported("The vaccine is 90% effective against severe disease.", [src])
     assert supported("The vaccine is 90% effective against mild disease.", [src])
+
+
+def test_head_count_cannot_ride_on_data_items():
+    src = "The model was evaluated on 500 images."
+    assert not supported("The model was evaluated on 500 participants.", [src])
+    assert not supported("The study enrolled 500 patients.", ["The study enrolled 500 questions."])
+
+
+def test_head_count_still_matches_people():
+    assert supported("The study enrolled 500 participants.", ["The study enrolled 500 participants."])

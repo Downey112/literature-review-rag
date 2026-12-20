@@ -857,9 +857,31 @@ def _unit_words(text: str) -> dict[str, set[str]]:
     return found
 
 
+_DATA_NOUNS = {
+    "image", "images", "trial", "trials", "item", "items", "token", "tokens",
+    "sentence", "sentences", "document", "documents", "word", "words",
+    "frame", "frames", "question", "questions", "query", "queries",
+    "example", "examples", "pixel", "pixels", "record", "records",
+    "paper", "papers", "article", "articles", "sample", "samples",
+}
+_PERSON_UNITS = {"participants", "patients"}
+
+
+def _people_vs_data_ok(statement: str, source_text: str) -> bool:
+    """'500 participants' cannot ride on '500 images': a head-count claim
+    needs the source not to label that number with a data item."""
+    source = _next_nouns(source_text)
+    for num, words in _unit_words(statement).items():
+        if words & _PERSON_UNITS and source.get(num, set()) & _DATA_NOUNS:
+            return False
+    return True
+
+
 def _unit_words_ok(statement: str, source_text: str) -> bool:
     """'3 hours' cannot ride on '3 days': when the source gives a number a
     unit word, the claim must use one of the source's unit words for it."""
+    if not _people_vs_data_ok(statement, source_text):
+        return False
     source = _unit_words(source_text)
     source_units = _units(source_text)
     return all(
