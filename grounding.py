@@ -754,7 +754,7 @@ def _numbers_bound(statement: str, source_text: str) -> bool:
 _LOWER_BOUND = r"at least|no fewer than|no less than|more than|greater than|over|above|exceeding|minimum of|min of"
 _UPPER_BOUND = r"at most|no more than|up to|fewer than|less than|under|below|maximum of|max of"
 _BOUND_NUMBER = re.compile(
-    rf"(?:(?P<lo>\b(?:{_LOWER_BOUND}))|(?P<hi>\b(?:{_UPPER_BOUND})))?\s*[$€£]?\s*"
+    rf"(?:(?P<lo>\b(?:{_LOWER_BOUND})|(?<![-=<>])(?:>=|>|≥))|(?P<hi>\b(?:{_UPPER_BOUND})|(?<![-=<>])(?:<=|<|≤)))?\s*[$€£]?\s*"
     r"(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)"
 )
 
