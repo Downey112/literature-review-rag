@@ -32,6 +32,8 @@ _NEGATIONS = {
     "lacked", "insignificant", "non-significant", "nonsignificant",
     # near-negators: "rarely effective" must not become "effective"
     "rarely", "seldom", "hardly", "barely", "scarcely", "unlikely", "unclear",
+    # exclusion: "children were excluded" must not become "children took part"
+    "excluded", "exclude", "excludes", "excluding", "ineligible",
 }
 _MATH = re.compile(r"\$\$.*?\$\$|\$[^$\n]+\$|\\[A-Za-z]+")
 _READABLE_CITE = re.compile(r"\[(?:No\.\s*\d+[^\]]*|[^\[\]\n]+?\.(?:pdf|txt|docx?)[^\]]*)\]", re.I)
@@ -219,6 +221,12 @@ _OPPOSITE_SETS = (
     ({"before", "pre"}, {"after", "post"}),
     ({"high", "highest"}, {"low", "lowest"}),
     ({"early"}, {"late"}),
+    ({"short", "shorter", "shortest"}, {"long", "longer", "longest"}),
+    ({"strong", "stronger", "strongest", "strongly"}, {"weak", "weaker", "weakest", "weakly"}),
+    ({"halved", "halve", "halves", "halving"},
+     {"doubled", "double", "doubles", "doubling", "tripled", "triple", "quadrupled"}),
+    ({"both", "all"}, {"only", "solely", "exclusively"}),
+    ({"fast", "faster", "fastest", "quick", "quicker"}, {"slow", "slower", "slowest"}),
     ({"urban"}, {"rural"}),
     ({"public"}, {"private"}),
     ({"small", "smaller", "smallest"}, {"large", "larger", "largest"}),
@@ -228,13 +236,30 @@ _OPPOSITE_SETS = (
     ({"few", "fewer", "minority"}, {"most", "many", "majority"}),
     ({"placebo"}, {"drug", "treatment", "intervention"}),
     ({"recall", "sensitivity"}, {"precision"}),
-    ({"above"}, {"below"}),
+    ({"above", "over"}, {"below", "under"}),
     ({"day", "days"}, {"week", "weeks"}),
     ({"day", "days"}, {"month", "months"}),
     ({"day", "days"}, {"year", "years"}),
     ({"week", "weeks"}, {"month", "months"}),
     ({"week", "weeks"}, {"year", "years"}),
     ({"month", "months"}, {"year", "years"}),
+    ({"thousand", "thousands"}, {"million", "millions"}),
+    ({"thousand", "thousands"}, {"billion", "billions"}),
+    ({"million", "millions"}, {"billion", "billions"}),
+    ({"linear", "logarithmic"}, {"quadratic", "exponential", "cubic"}),
+    ({"control"}, {"treatment", "treated", "intervention", "experimental"}),
+    ({"random", "randomly", "randomised", "randomized"},
+     {"convenience", "nonrandom", "nonrandomised", "nonrandomized"}),
+    ({"human", "humans"}, {"rat", "rats", "mice", "mouse", "monkeys", "animals"}),
+    ({"teacher", "teachers"}, {"student", "students", "pupils"}),
+    ({"well", "good"}, {"poorly", "poor", "badly"}),
+    ({"robust", "robustness", "stable", "reliable", "unaffected", "invariant", "immune"},
+     {"sensitive", "fragile", "unstable", "brittle", "unreliable"}),
+    ({"necessary", "required", "essential"}, {"sufficient"}),
+    ({"persisted", "persist", "persists", "persisting", "sustained", "lasted"},
+     {"disappeared", "vanished", "faded", "vanish", "disappear", "disappears"}),
+    ({"discovered", "demonstrated", "proved", "confirmed"},
+     {"hypothesised", "hypothesized", "speculated", "conjectured", "hypothesis"}),
 )
 
 
@@ -251,10 +276,27 @@ def _verb_direction_ok(statement: str, source: str) -> bool:
         return False
     if words & _CORE_DOWN and not words & _CORE_UP and src & _CORE_UP and not src & _CORE_DOWN:
         return False
+    # Shared words can hide a flip: "improves with larger data" vs
+    # "degrades with larger data" both contain the up-word "larger".
+    # Compare only the direction words that differ between the two.
+    only_s, only_src = words - src, src - words
+    if only_s & _CORE_UP and not only_s & _CORE_DOWN and only_src & _CORE_DOWN and not only_src & _CORE_UP:
+        return False
+    if only_s & _CORE_DOWN and not only_s & _CORE_UP and only_src & _CORE_UP and not only_src & _CORE_DOWN:
+        return False
     return True
 
 
 _COMPARATOR = re.compile(r"\b(?:outperform\w*|beat|beats|exceed\w*|surpass\w*|than)\b")
+# "A decreases B" must not ride on "B decreases A". Passive wording is
+# skipped because it legitimately swaps sides ("B is decreased by A").
+_EFFECT_VERB = re.compile(
+    r"\b(?:(?:decrease|increase|reduce|raise|lower|improve|worsen|predict|cause|affect|influence|drive"
+    r"|impair|enhance|promote|inhibit|boost|prevent|trigger|induce|mitigate|hinder|undermine|strengthen|weaken|determine)(?:s|d)?"
+    r"|(?:lead|leads|led) to|(?:result|results|resulted) in|(?:contribute|contributes|contributed) to"
+    r"|(?:risk factors?|predictors?|determinants?|causes?|drivers?|precursors?) (?:for|of))\b")
+_PASSIVE = re.compile(r"\b(?:with|from|through|via|when|if|as|after|following)\b")
+_BY_PASSIVE = re.compile(r"\b(?:is|are|was|were|been|being)\s+(?:\w+\s+)?\w+ed by\b")
 
 
 def _roles_ok(statement: str, source: str) -> bool:
@@ -266,7 +308,31 @@ def _roles_ok(statement: str, source: str) -> bool:
         if not m:
             return None
         return set(_WORD.findall(norm[:m.start()])), set(_WORD.findall(norm[m.end():]))
+    def effect_sides(text):
+        norm = normalise(text)
+        m = _EFFECT_VERB.search(norm)
+        if not m or _PASSIVE.search(norm):
+            return None
+        left, right = set(_WORD.findall(norm[:m.start()])), set(_WORD.findall(norm[m.end():]))
+        if _BY_PASSIVE.search(norm):  # "B is caused by A" means "A causes B"
+            right = set(_WORD.findall(norm[m.end():].replace("by ", "", 1)))
+            left, right = right, left
+        return left, right
     a, b = sides(statement), sides(source)
+    if not a and b:
+        # "Control had higher scores" must not ride on "Treatment had higher
+        # scores than control": only the compared-against side is named.
+        s_words = content_words(statement)
+        only_left, only_right = content_words(" ".join(b[0] - b[1])), content_words(" ".join(b[1] - b[0]))
+        degree = {"higher", "lower", "more", "less", "fewer", "greater", "better", "worse",
+                  "larger", "smaller", "faster", "slower"}
+        # the claim keeps the comparison word and the compared-against name,
+        # but drops the name the source put on the winning side
+        if (s_words & only_right and s_words & degree and only_left & s_words & degree
+                and only_left - s_words - degree):
+            return False
+    if not a or not b:
+        a, b = effect_sides(statement), effect_sides(source)
     if not a or not b:
         return True
     left, right = a[0] - a[1], a[1] - a[0]
@@ -274,11 +340,17 @@ def _roles_ok(statement: str, source: str) -> bool:
     return not (left & src_right and right & src_left)
 
 
+_ONLY_COND = re.compile(r"\bonly (?:when|if|in|for|after|during|with|among)\b")
+
+
 def _opposites_ok(statement: str, source: str) -> bool:
     """'women' in the claim must not ride on a source that only says
     'men' (and the same for adults/children, before/after, ...)."""
     st = set(_WORD.findall(normalise(statement)))
     src = set(_WORD.findall(normalise(source)))
+    # "only when/if/in ..." restricts a condition; dropping "only" widens it.
+    if _ONLY_COND.search(normalise(source)) and not _ONLY_COND.search(normalise(statement)):
+        return False
     for a, b in _OPPOSITE_SETS:
         for mine, other in ((a, b), (b, a)):
             if st & mine and not src & mine and src & other:
@@ -313,6 +385,10 @@ _STRONG = {
     # certainty verbs: "reduces" or "is consistent with" is not "proves"/"eliminates"
     "prove", "proves", "proved", "proven", "eliminate", "eliminates",
     "eliminated", "guarantee", "guarantees", "guaranteed",
+    "prevents", "prevented", "cures", "cured",
+    # absolute intensifiers: "largely ignored" is not "completely ignored"
+    "completely", "entirely", "totally", "fully", "wholly", "universally",
+    "invariably", "perfectly", "absolutely", "exclusively",
 }
 
 
@@ -348,13 +424,18 @@ _HEDGES = {
     "likely", "suggest", "suggests", "suggested", "appear", "appears",
     "appeared", "seem", "seems", "seemed", "sometimes", "some", "often",
     "partly", "partially", "tend", "tends",
+    "hypothesize", "hypothesizes", "hypothesized", "hypothesise", "hypothesises",
+    "hypothesised", "speculate", "speculates", "speculated", "unclear", "uncertain",
+    "presumably", "conjecture", "conjectured",
+    "expected", "projected", "predicted", "forecast", "forecasted",
+    "claim", "claims", "claimed", "allegedly", "purportedly",
 }
 _CAUSAL = {
     "cause", "causes", "caused", "causing", "causal", "causally", "leads",
     "lead", "led", "results", "resulted", "result", "because", "produces",
     "produced", "drives", "drove", "driven", "triggers", "triggered",
     "prevents", "prevent", "prevented", "cures", "cure", "cured",
-    "eliminates", "eliminated", "eliminate",
+    "eliminates", "eliminated", "eliminate", "necessary", "essential",
 }
 _EXPLICIT_CAUSAL = {
     "cause", "causes", "caused", "causing", "causal", "causally", "because",
@@ -363,6 +444,16 @@ _CORRELATIONAL = {
     "followed", "coincided", "accompanied",
     "associated", "association", "correlated", "correlation", "correlates",
     "linked", "relationship", "related", "co-occurs", "co-occurred",
+}
+
+
+_EFFECT_VERBS = {
+    "reduce", "reduces", "reduced", "reducing", "increase", "increases",
+    "increased", "increasing", "improve", "improves", "improved", "improving",
+    "lower", "lowers", "lowered", "raise", "raises", "raised", "boost",
+    "boosts", "boosted", "worsen", "worsens", "worsened", "decrease",
+    "decreases", "decreased", "enhance", "enhances", "enhanced",
+    "diminish", "diminishes", "diminished",
 }
 
 
@@ -376,12 +467,31 @@ def _certainty_ok(statement: str, source_sentence: str) -> bool:
         return False
     if st & _CAUSAL and not src & _CAUSAL and src & _CORRELATIONAL:
         return False
+    # "associated with reduced mortality" must not become "reduced mortality"
+    # as an action of the subject: the correlational wording must be kept.
+    if (src & _CORRELATIONAL and not src & _CAUSAL
+            and not st & _CORRELATIONAL and st & _EFFECT_VERBS):
+        return False
     # Unambiguous causal words must be the paper's own, even when the
     # source is not explicitly correlational ("scored lower" is not
     # "scored lower because of ...").
     if st & _EXPLICIT_CAUSAL and not src & _CAUSAL:
         return False
     return True
+
+
+_SCOPE = re.compile(
+    r"\b(?:in[- ]vitro|in[- ]silico|in[- ]vivo|in (?:mice|rats|animals|simulations?|cell cultures?)"
+    r"|(?:mouse|rat|animal|simulated|preliminary|pilot)(?= (?:model|study|data|trial|experiment|results?)))\b"
+)
+
+
+def _scope_ok(statement: str, source_sentence: str) -> bool:
+    """'effective in vitro' or 'in mice' must keep its setting: dropping it
+    turns a lab or animal result into a general claim."""
+    have = {m.group(0).replace("-", " ") for m in _SCOPE.finditer(normalise(statement))}
+    need = {m.group(0).replace("-", " ") for m in _SCOPE.finditer(normalise(source_sentence))}
+    return need <= have
 
 
 def _makes_claim(text: str) -> bool:
@@ -543,6 +653,40 @@ def _trailing_bound(statement: str, source_text: str) -> bool:
     return True
 
 
+def _next_nouns(text: str) -> dict[str, set[str]]:
+    """{number -> first content word after it in its clause}: '60 women'
+    binds 'women' to 60."""
+    out: dict[str, set[str]] = {}
+    real = numbers_in(text)
+    for clause in _clauses(_strip_cite_noise(_MATH.sub(" ", str(text)))):
+        current = None
+        for token in _BINDING_TOKEN.findall(clause):
+            if _IS_NUMBER.match(token):
+                number = _canon_number(token)
+                current = number if number in real else None
+            elif current is not None:
+                words = _anchor_words(token)
+                if words:
+                    out.setdefault(current, set()).update(words)
+                    current = None
+    return out
+
+
+def _next_noun_ok(statement: str, source_text: str) -> bool:
+    """'120 women' cannot ride on '120 participants, 60 women': the word
+    right after a number in the claim must not be the paper's label for a
+    different number only."""
+    theirs = _next_nouns(source_text)
+    for number, words in _next_nouns(statement).items():
+        mine = theirs.get(number, set())
+        if not mine:
+            continue  # the paper gives this number no label to contradict
+        for word in words - mine:
+            if any(word in w for n, w in theirs.items() if n != number):
+                return False
+    return True
+
+
 def _number_clause_dirs(text: str) -> dict[str, list[tuple[bool, bool]]]:
     """{number -> [(has up word, has down word)] for each clause holding it}."""
     out: dict[str, list[tuple[bool, bool]]] = {}
@@ -570,6 +714,28 @@ def _number_direction_ok(statement: str, source_text: str) -> bool:
     return True
 
 
+def _elided_clause_ok(statement: str, source_text: str) -> bool:
+    """'Revenue grew in Europe' must not ride on 'grew in Asia and fell in
+    Europe': a bare 'fell in Europe' clause (verb + place only) points the
+    other way, so the place cannot be credited with the claim's direction."""
+    words = set(_WORD.findall(normalise(statement)))
+    up, down = bool(words & _UP), bool(words & _DOWN)
+    if up == down:
+        return True
+    same, opp = (_UP, _DOWN) if up else (_DOWN, _UP)
+    clauses = []
+    for clause in _clauses(_strip_cite_noise(_MATH.sub(" ", str(source_text)))):
+        cw = set(_WORD.findall(normalise(clause)))
+        clauses.append((content_words(clause) - same - opp, bool(cw & same), bool(cw & opp)))
+    own = content_words(statement) - same - opp
+    for word in own:
+        if any(word in rest and has_same for rest, has_same, _ in clauses):
+            continue
+        if any(word in rest and rest <= own and has_opp and not has_same for rest, has_same, has_opp in clauses):
+            return False
+    return True
+
+
 def _numbers_bound(statement: str, source_text: str) -> bool:
     """False when a word the claim ties to a number is tied to a different
     number (and not to that one) in the source: 'the model reached 80.2'
@@ -582,6 +748,35 @@ def _numbers_bound(statement: str, source_text: str) -> bool:
                 anchor in words for other, words in source.items() if other != number
             ):
                 return False
+    return True
+
+
+_LOWER_BOUND = r"at least|no fewer than|no less than|more than|greater than|over|above|exceeding|minimum of|min of"
+_UPPER_BOUND = r"at most|no more than|up to|fewer than|less than|under|below|maximum of|max of"
+_BOUND_NUMBER = re.compile(
+    rf"(?:(?P<lo>\b(?:{_LOWER_BOUND}))|(?P<hi>\b(?:{_UPPER_BOUND})))?\s*[$€£]?\s*"
+    r"(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)"
+)
+
+
+def _bound_kinds(text: str) -> dict[str, set[str]]:
+    """For each number: which of 'lo' (at least), 'hi' (at most) or 'none'
+    (stated plainly) it is written with."""
+    kinds: dict[str, set[str]] = {}
+    for m in _BOUND_NUMBER.finditer(_strip_cite_noise(text)):
+        kind = "lo" if m.group("lo") else "hi" if m.group("hi") else "none"
+        kinds.setdefault(_canon_number(m.group("num")), set()).add(kind)
+    return kinds
+
+
+def _bounds_ok(statement: str, source_text: str) -> bool:
+    """'at most 40' must not become '40', 'at least 40' or 'over 40' must
+    not become 'under 40': a bound on a number is part of the fact."""
+    source = _bound_kinds(source_text)
+    for number, kinds in _bound_kinds(statement).items():
+        have = source.get(number)
+        if have and not kinds <= have:
+            return False
     return True
 
 
@@ -606,6 +801,40 @@ def _units_ok(statement: str, source_text: str) -> bool:
     return all(
         unit == "" or (num, unit) in source for num, unit in _units(statement)
     )
+
+
+_POINTS = re.compile(
+    r"(?<![\w.])(\d+(?:\.\d+)?|\.\d+)\s?(?:percentage[ -]points?|percent(?:age)? points?|pp|points?)\b",
+    re.I,
+)
+
+
+_TO_BY = re.compile(r"\b(to|by)\s+(?:[$€£]\s?)?(\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)", re.I)
+
+
+def _to_by_ok(statement: str, source_text: str) -> bool:
+    """'fell to 5' (a level) cannot ride on 'fell by 5' (a change), or the
+    reverse: if the claim says 'to N'/'by N' and the source only has N after
+    the other word, the claim is a different statement."""
+    def pairs(text: str) -> set[tuple[str, str]]:
+        return {(w.lower(), _canon_number(n)) for w, n in _TO_BY.findall(_strip_cite_noise(text))}
+
+    have = pairs(source_text)
+    for word, num in pairs(statement):
+        other = "by" if word == "to" else "to"
+        if (word, num) not in have and (other, num) in have:
+            return False
+    return True
+
+
+def _points_ok(statement: str, source_text: str) -> bool:
+    """'improved by 5 points' cannot ride on 'improved by 5%': a relative
+    gain and a gain in percentage points are different claims."""
+    claimed = {_canon_number(n) for n in _POINTS.findall(_strip_cite_noise(statement))}
+    if not claimed:
+        return True
+    have = {_canon_number(n) for n in _POINTS.findall(_strip_cite_noise(source_text))}
+    return all(n in have or (n, "%") not in _units(source_text) for n in claimed)
 
 
 _UNIT_WORDS = {
@@ -658,17 +887,67 @@ def _metrics_ok(statement: str, source_text: str) -> bool:
     return found(statement) <= found(source_text)
 
 
+def _swapped_head_ok(statement: str, source_text: str) -> bool:
+    """'reduced mortality by 20%' cannot ride on 'reduced hospital stays by
+    20%': when the word right before a number is nowhere in the paper, and
+    the paper ties that number to words the claim lacks, the claim swapped
+    the thing measured."""
+    source = _anchors_by_number(source_text)
+    source_words = content_words(source_text)
+    for clause in _clauses(_strip_cite_noise(_MATH.sub(" ", str(statement)))):
+        last: set[str] = set()
+        statement_words = content_words(clause)
+        for token in _BINDING_TOKEN.findall(clause):
+            if not _IS_NUMBER.match(token):
+                found = _anchor_words(token)
+                last = found or last
+                continue
+            near = source.get(_canon_number(token))
+            if near and last and not last & source_words and near - statement_words:
+                return False
+            last = set()
+    return True
+
+
+_NUMBER_WORDS = {
+    "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7",
+    "eight": "8", "nine": "9", "ten": "10", "eleven": "11", "twelve": "12",
+    "twenty": "20", "thirty": "30", "forty": "40", "fifty": "50", "hundred": "100",
+}
+
+
+def _number_words_ok(statement: str, source_text: str) -> bool:
+    """A spelled-out count ('three countries') must be in the source, as a
+    word or as digits: 'three' must not ride on a source that says 'two'."""
+    source_norm = normalise(source_text)
+    source_words = set(_WORD.findall(source_norm))
+    source_nums = numbers_in(source_text)
+    for word in _WORD.findall(normalise(_strip_cite_noise(statement))):
+        digit = _NUMBER_WORDS.get(word)
+        if digit and word not in source_words and digit not in source_nums:
+            return False
+    return True
+
+
 def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> bool:
     """True only if the sources contain the statement's numbers, quoted
     phrases and most of its content words."""
     source_text = " ".join(str(s) for s in sources)
     if not numbers_in(statement) <= numbers_in(source_text):
         return False
+    if not _number_words_ok(statement, source_text):
+        return False
     if not _numbers_bound(statement, source_text) or not _units_ok(statement, source_text):
+        return False
+    if not _swapped_head_ok(statement, source_text) or not _bounds_ok(statement, source_text):
         return False
     if not _trailing_bound(statement, source_text) or not _number_direction_ok(statement, source_text):
         return False
+    if not _next_noun_ok(statement, source_text) or not _elided_clause_ok(statement, source_text):
+        return False
     if not _unit_words_ok(statement, source_text) or not _metrics_ok(statement, source_text):
+        return False
+    if not _points_ok(statement, source_text) or not _to_by_ok(statement, source_text):
         return False
     source_norm = normalise(source_text)
     for match in _DOUBLE_QUOTE.finditer(statement):
@@ -691,6 +970,7 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
         or not _polarity_ok(statement, best)
         or not _opposites_ok(statement, best)
         or not _certainty_ok(statement, best)
+        or not _scope_ok(statement, best)
         or not _negated_sibling_ok(statement, words, best, source_text)
     ):
         return False
@@ -956,6 +1236,30 @@ def _labels_before_stop(line: str) -> str:
     return _TRAILING_LABELS.sub(lambda m: " " + m.group(2).strip() + m.group(1), line)
 
 
+_CMP_MORE = {"more", "larger", "greater", "higher", "bigger"}
+_CMP_NOUN = re.compile(r"\b(more|larger|greater|higher|bigger|fewer|smaller|lower|less)\s+([a-z]{3,})\b[^.]*?\bthan\b")
+
+
+def _cross_label_comparison_ok(plain: str, sources: list[str]) -> bool:
+    """'A enrolled more patients than B [E1, E2]' must match the counts the
+    two cited papers give ("80 patients" vs "90 patients"), in citing order."""
+    if len(sources) != 2 or numbers_in(plain):
+        return True
+    m = _CMP_NOUN.search(normalise(plain))
+    if not m:
+        return True
+    noun = re.escape(m.group(2))
+    counts = []
+    for source in sources:
+        hit = re.search(r"(\d[\d,]*(?:\.\d+)?)\s+(?:[a-z]+\s+)?" + noun, normalise(source))
+        if not hit:
+            return True
+        counts.append(float(hit.group(1).replace(",", "")))
+    if counts[0] == counts[1]:
+        return False
+    return (counts[0] > counts[1]) == (m.group(1) in _CMP_MORE)
+
+
 def _statement_ok(statement: str, label_texts: dict) -> bool:
     labels = []
     for group in _LABEL_GROUP.findall(statement):
@@ -966,6 +1270,8 @@ def _statement_ok(statement: str, label_texts: dict) -> bool:
     sources = [label_texts[label] for label in known]
     plain = _LABEL_GROUP.sub(" ", statement)
     if not supported(plain, sources):
+        return False
+    if not _cross_label_comparison_ok(plain, sources):
         return False
     # With several labels, the statement's numbers must appear in the
     # sources in the order the labels are cited: 80/90 can't swap papers.
