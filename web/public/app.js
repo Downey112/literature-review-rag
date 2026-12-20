@@ -540,8 +540,9 @@
           const candidates = pickSentences(pages);
           const rawFields = {
             Title: chooseTitle(infoTitle, str(guess.Title || 'unknown'), pages, layout),
-            Authors: str(guess.Authors || 'unknown'), Year: str(guess.Year || 'unknown'), Journal: 'unknown',
-            Volume: '', Issue: '', Pages: '', DOI: str(guess.DOI || ''), ...candidates,
+            // Body-text matches can belong to a cited paper, not the document itself.
+            Authors: 'unknown', Year: 'unknown', Journal: 'unknown',
+            Volume: '', Issue: '', Pages: '', DOI: '', ...candidates,
           };
           // Never pass `trusted`: uploads are not a trusted library.
           const verified = await pythonCall('verify_extraction', { raw: rawFields, pages });

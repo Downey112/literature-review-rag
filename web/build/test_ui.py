@@ -235,6 +235,7 @@ def main():
                 check('evidence dialog closes', page.is_hidden('#evidence-dialog'))
 
             # 3. edit (opt-in) with a formula-injection string
+            check('no guessed author or year from citations', page.locator('#matrix-body .paper-meta').count() == 0)
             page.locator('.edit-btn').first.click()
             page.wait_for_selector('#edit-dialog[open]')
             page.fill('#edit-limitations', INJECTION)
