@@ -145,6 +145,11 @@ progress { width: min(320px, 100%); height: .6rem; accent-color: var(--accent); 
 .empty-title { font-family: var(--serif); font-size: 1.2rem; color: var(--ink-2); }
 .table-wrap { overflow-x: auto; border: 1px solid var(--rule); border-radius: 8px; max-height: 75vh; overflow-y: auto; }
 table { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 1060px; font-size: .92rem; }
+@media (min-width:761px) {
+  #matrix {table-layout:fixed;}
+  #matrix td {overflow-wrap:anywhere;}
+  #matrix th {white-space:nowrap;overflow-wrap:normal;}
+}
 thead th {
   position: sticky; top: 0; z-index: 1; background: var(--surface-2); text-align: left;
   font: 600 .8rem/1.2 var(--sans); letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2);

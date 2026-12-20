@@ -226,6 +226,7 @@ def main():
                 page.locator(PAGE_REF).first.click()
                 page.wait_for_selector('#evidence-dialog[open]')
                 quote = page.inner_text('#ev-body blockquote p')
+                check('no null placeholder in quote dialog', 'null' not in page.inner_text('#evidence-dialog').lower())
                 check('evidence dialog shows a quote of 8+ words', len(quote.split()) >= 8, quote)
                 # DOM text, not rendered text: the kicker is upper-cased by CSS (text-transform).
                 kicker = page.text_content('#ev-kicker') or ''
