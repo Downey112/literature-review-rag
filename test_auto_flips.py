@@ -112,3 +112,25 @@ def test_risk_factor_direction_swap_rejected():
 def test_risk_factor_same_direction_still_supported():
     assert supported("Smoking is a risk factor for cancer.", ["Smoking is a risk factor for cancer."])
     assert supported("Obesity is a risk factor for diabetes.", ["In this cohort, obesity is a risk factor for diabetes."])
+
+
+DIGIT_TRUE = [
+    ("The data came from 3 hospitals.", "Data came from three hospitals."),
+    ("Data came from 12 hospitals.", "Data came from twelve hospitals."),
+]
+DIGIT_FALSE = [
+    ("Data came from 2 hospitals.", "Data came from three hospitals."),
+    ("Data came from 20 hospitals.", "Data came from twenty-five hospitals."),
+    ("It cost 100 dollars.", "It cost two hundred dollars."),
+    ("There were 5 cases.", "There were twenty five cases."),
+]
+
+
+@pytest.mark.parametrize("statement,source", DIGIT_TRUE)
+def test_digit_matches_spelled_out_source(statement, source):
+    assert supported(statement, [source])
+
+
+@pytest.mark.parametrize("statement,source", DIGIT_FALSE)
+def test_digit_not_matched_to_other_or_compound_number(statement, source):
+    assert not supported(statement, [source])

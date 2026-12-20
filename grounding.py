@@ -969,10 +969,35 @@ def _against_ok(statement: str, source_text: str) -> bool:
     return True
 
 
+def _needs_digitizing(statement: str, source_text: str) -> bool:
+    """True when the claim has a digit the source only spells out."""
+    return bool(numbers_in(statement) - numbers_in(source_text))
+
+
+def _digitize_words(text: str) -> str:
+    """Spell 'three hospitals' in the source as '3 hospitals', so a claim
+    that says '3 hospitals' is checked against it like any other number."""
+    # compounds ('twenty-five', 'two hundred') are left alone: digitizing
+    # them piecemeal would let '20' or '100' ride on the wrong number
+    names = "|".join(_NUMBER_WORDS)
+    pattern = re.compile(rf"(?<![\w-])(?:{names})(?![\w-])", re.I)
+    parts = re.split(r"(\s+)", text)
+    out = []
+    for i, part in enumerate(parts):
+        m = pattern.fullmatch(part.strip(".,;:!?)(")) if part.strip() else None
+        near = [parts[j].strip(".,;:!?)(").lower() for j in (i - 2, i + 2) if 0 <= j < len(parts)]
+        if m and not any(n in _NUMBER_WORDS for n in near) and part.isalpha():
+            part = _NUMBER_WORDS[part.lower()]
+        out.append(part)
+    return "".join(out)
+
+
 def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> bool:
     """True only if the sources contain the statement's numbers, quoted
     phrases and most of its content words."""
     source_text = " ".join(str(s) for s in sources)
+    if _needs_digitizing(statement, source_text):
+        source_text = _digitize_words(source_text)
     if not numbers_in(statement) <= numbers_in(source_text):
         return False
     if not _number_words_ok(statement, source_text):
