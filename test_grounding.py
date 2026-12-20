@@ -764,3 +764,246 @@ def test_metric_swap_and_certainty_verbs_are_rejected(claim, source):
 def test_honest_metric_and_certainty_claims_still_supported(claim, source):
     from grounding import supported
     assert supported(claim, [source])
+
+
+@pytest.mark.parametrize("claim,source", [
+    ("Trained on 1 million images.", "Trained on 1 billion images."),
+    ("The algorithm runs in linear time.", "The algorithm runs in quadratic time."),
+    ("The effect persisted after 12 months.", "The effect disappeared after 12 months."),
+    ("Participants were randomly assigned to groups.", "Participants were assigned to groups by convenience."),
+    ("Dropout was higher in the control group.", "Dropout was higher in the treatment group."),
+    ("Sleep deprivation impairs memory in rats.", "Sleep deprivation impairs memory in humans."),
+    ("Researchers discovered that X causes Y.", "Researchers hypothesised that X causes Y."),
+])
+def test_scale_scope_and_status_swaps_are_rejected(claim, source):
+    from grounding import supported
+    assert not supported(claim, [source])
+
+
+@pytest.mark.parametrize("claim,source", [
+    ("Trained on 1 million images.", "Trained on 1 million images."),
+    ("The algorithm runs in linear time.", "The algorithm runs in linear time in practice."),
+    ("The effect persisted after 12 months.", "The effect persisted after 12 months."),
+    ("Dropout was higher in the control group.", "Dropout was higher in the control group."),
+])
+def test_honest_scale_and_scope_claims_still_supported(claim, source):
+    from grounding import supported
+    assert supported(claim, [source])
+
+
+def test_number_cannot_move_to_a_different_measure():
+    src = "The drug reduced hospital stays by 20%."
+    assert not supported("The drug reduced mortality by 20%.", [src])
+    assert supported("The drug reduced hospital stays by 20%.", [src])
+    assert supported(
+        "The drug reduced mortality by 20%.",
+        ["The drug reduced mortality by 20% and hospital stays by 10%."],
+    )
+
+
+def test_points_cannot_ride_on_percent():
+    assert not supported("Accuracy improved by 5 points.", ["Accuracy improved by 5 percent."])
+    assert not supported("Accuracy rose 5 percentage points.", ["Accuracy rose 5%."])
+    assert supported("Accuracy rose 5 percentage points.", ["Accuracy rose 5 percentage points."])
+    assert supported("Accuracy improved by 5 points.", ["Accuracy improved by 5 points (80% to 85%)."])
+
+
+class NextNounBindingTests(unittest.TestCase):
+    def test_count_not_moved_to_subgroup_label(self):
+        src = ["The sample comprised 120 participants, 60 women."]
+        self.assertFalse(supported("The sample comprised 120 women.", src))
+        self.assertFalse(supported("There were 120 women.", ["There were 120 participants and 60 women."]))
+
+    def test_honest_counts_kept(self):
+        src = ["The sample comprised 120 participants, 60 women."]
+        self.assertTrue(supported("The sample comprised 120 participants.", src))
+
+
+def test_well_vs_poorly_tolerated_and_necessary_vs_sufficient_rejected():
+    from grounding import supported
+    assert not supported("The drug was well tolerated.", ["The drug was poorly tolerated."])
+    assert not supported("Attention is necessary for the task.", ["Attention is sufficient for the task."])
+    assert supported("The drug was poorly tolerated.", ["The drug was poorly tolerated."])
+
+
+def test_dropping_only_condition_rejected():
+    from grounding import supported
+    src = ["Performance improved only when the dataset was large."]
+    assert not supported("Performance improved when the dataset was large.", src)
+    assert supported("Performance improved only when the dataset was large.", src)
+
+
+def test_direction_flip_hidden_by_shared_direction_word():
+    # "larger" is shared, but improves vs degrades is a flip.
+    assert not supported("The model improves with larger data.",
+                         ["The model degrades with larger data."])
+    assert not supported("The model degrades with larger data.",
+                         ["The model improves with larger data."])
+    assert supported("The model improves with larger data.",
+                     ["The model improves with larger data."])
+    assert supported("Accuracy improves with larger data.",
+                     ["Accuracy increased with larger data."])
+
+
+class TestRoleSwapAndRobustness:
+    def test_cause_and_effect_swapped_is_rejected(self):
+        src = "Unemployment is expected to decrease inflation."
+        assert not supported("Inflation is expected to decrease unemployment.", [src])
+
+    def test_same_direction_still_supported(self):
+        src = "Unemployment is expected to decrease inflation."
+        assert supported("Unemployment is expected to decrease inflation.", [src])
+
+    def test_passive_and_with_paraphrases_kept(self):
+        assert supported("Exercise reduces depression.", ["Depression is reduced by exercise."])
+        assert supported("Sleep improves memory.", ["Memory improves with sleep."])
+
+    def test_robust_vs_sensitive_rejected(self):
+        assert not supported("The model is robust to noise.", ["The model is sensitive to noise."])
+
+
+def test_to_vs_by_number_not_swapped():
+    from grounding import supported
+    assert not supported("Cost fell to 5 dollars.", ["Cost fell by 5 dollars."])
+    assert not supported("Cost fell by 5 dollars.", ["Cost fell to 5 dollars."])
+    assert supported("Cost fell by 5 dollars.", ["Cost fell by 5 dollars in 2020."])
+    assert supported("Accuracy rose from 80% to 90%.", ["Accuracy rose from 80% to 90%."])
+
+
+def test_under_vs_over_threshold_is_not_supported():
+    # "under 18" must not ride on a source that excluded patients "over 18".
+    assert not supported("Patients under 18 were excluded.", ["Patients over 18 were excluded."])
+    assert not supported("Participants over 65 were enrolled.", ["Participants under 65 were enrolled."])
+    assert supported("Patients under 18 were excluded.", ["Patients under 18 were excluded."])
+
+
+def test_place_not_credited_with_direction_of_other_place():
+    src = ["Revenue grew 10% in Asia and fell in Europe."]
+    assert not supported("Revenue grew 10% in Europe.", src)
+    assert not supported("Revenue grew in Europe.", src)
+    assert supported("Revenue grew 10% in Asia.", src)
+    assert supported("Revenue fell in Europe.", src)
+
+
+def test_group_not_credited_with_direction_of_other_group():
+    src = ["Anxiety decreased in the control group and increased in the intervention group."]
+    assert not supported("Anxiety decreased in the intervention group.", src)
+    assert supported("Anxiety decreased in the control group.", src)
+
+
+def test_elided_clause_does_not_drop_honest_multi_effect_sentence():
+    src = ["The drug improved survival and reduced pain in patients."]
+    assert supported("The drug improved survival in patients.", src)
+
+
+@pytest.mark.parametrize("statement,source", [
+    ("The treatment was effective in the long term.", "The treatment was effective in the short term."),
+    ("The study found a strong correlation.", "The study found a weak correlation."),
+    ("The error rate was halved.", "The error rate was doubled."),
+    ("The effect was observed in both groups.", "The effect was observed in the treatment group only."),
+    ("The approach is faster.", "The approach is slower."),
+])
+def test_opposite_word_swaps_are_not_supported(statement, source):
+    assert not supported(statement, [source])
+
+
+@pytest.mark.parametrize("statement,source", [
+    ("The treatment was effective in the long term.", "The treatment was effective in the long term."),
+    ("The study found a strong correlation.", "The study found a strong correlation between age and income."),
+    ("The error rate was halved.", "The error rate was halved after retraining."),
+])
+def test_matching_words_still_supported(statement, source):
+    assert supported(statement, [source])
+
+
+def test_number_bounds_cannot_be_dropped_or_flipped():
+    from grounding import supported
+    leaks = [
+        ("Participants numbered 40.", "Participants numbered at most 40."),
+        ("Participants numbered 40.", "Participants numbered at least 40."),
+        ("Over 40 participants joined.", "Fewer than 40 participants joined."),
+        ("Costs were 5 dollars.", "Costs were up to 5 dollars."),
+    ]
+    for statement, source in leaks:
+        assert not supported(statement, [source]), statement
+
+
+def test_number_bounds_kept_are_accepted():
+    from grounding import supported
+    assert supported("There were at least 40 participants.", ["There were at least 40 participants."])
+    assert supported("More than 40 people took part.", ["Over 40 people took part."])
+    assert supported("There were 40 participants.", ["There were 40 participants in total."])
+
+
+def test_cross_label_comparison_must_match_counts():
+    from grounding import verify_answer, NO_ANSWER
+    labels = {
+        "E1": "Paper A enrolled 80 patients and reported a 12% reduction in mortality.",
+        "E2": "Paper B enrolled 90 patients and reported no change in mortality.",
+    }
+    wrong, _ = verify_answer("Paper A enrolled more patients than Paper B [E1, E2].", labels, 2)
+    assert wrong == NO_ANSWER
+    right, _ = verify_answer("Paper A enrolled fewer patients than Paper B [E1, E2].", labels, 2)
+    assert right != NO_ANSWER
+
+
+def test_causal_role_swap_with_lead_to_and_passive_is_rejected():
+    from grounding import supported
+    for s, src in [
+        ("Stress leads to insomnia.", "Insomnia leads to stress."),
+        ("Inflation results in unemployment.", "Unemployment results in inflation."),
+        ("Obesity is caused by inactivity.", "Inactivity is caused by obesity."),
+        ("Smoking contributed to cancer.", "Cancer contributed to smoking."),
+    ]:
+        assert not supported(s, [src]), s
+
+
+def test_causal_honest_paraphrases_still_pass():
+    from grounding import supported
+    assert supported("Stress leads to insomnia.", ["Stress leads to insomnia in adults."])
+    assert supported("Inactivity causes obesity.", ["Obesity is caused by inactivity."])
+    assert supported("Obesity is caused by inactivity.", ["Inactivity causes obesity."])
+
+
+def test_unaffected_must_not_ride_on_sensitive():
+    assert not supported("The method is unaffected by noise.", ["The method is sensitive to noise."])
+    assert not supported("The method is sensitive to noise.", ["The method is unaffected by noise."])
+    assert not supported("The model is invariant to rotation.", ["The model is fragile under rotation."])
+
+
+def test_unaffected_honest_paraphrase_passes():
+    assert supported("The method is unaffected by noise.", ["The method is unaffected by noise levels."])
+
+
+def test_swapped_roles_for_impair_style_verbs_are_rejected():
+    from grounding import supported
+    assert not supported("Sleep deprivation impairs memory.", ["Memory impairs sleep deprivation."])
+    assert not supported("Exercise prevents depression.", ["Depression prevents exercise."])
+    assert not supported("Stress weakens immunity.", ["Immunity weakens stress."])
+    assert supported("Sleep deprivation impairs memory.", ["Sleep deprivation impairs memory."])
+
+
+def test_absolute_intensifiers_cannot_replace_softer_words():
+    from grounding import supported
+    assert not supported("Prior work has completely ignored rural populations.",
+                         ["Prior work has largely ignored rural populations."])
+    assert not supported("The drug fully eliminates symptoms.", ["The drug reduces symptoms."])
+    assert not supported("Results were entirely consistent across sites.",
+                         ["Results were mostly consistent across sites."])
+    assert not supported("The effect is exclusively found in adults.",
+                         ["The effect is found in adults."])
+    assert supported("Prior work has completely ignored rural populations.",
+                     ["Prior work has completely ignored rural populations."])
+
+
+def test_compared_against_side_cannot_become_the_subject():
+    src = "Patients in the treatment group had higher scores than the control group."
+    assert not supported("Patients in the control group had higher scores.", [src])
+    assert supported("Patients in the treatment group had higher scores.", [src])
+
+
+def test_spelled_number_must_match_source():
+    src = "Results were replicated in two countries."
+    assert not supported("Results were replicated in three countries.", [src])
+    assert supported("Results were replicated in two countries.", [src])
+    assert supported("Results were replicated in three countries.", ["Results were replicated in three countries."])

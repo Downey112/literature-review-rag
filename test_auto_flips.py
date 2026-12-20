@@ -12,6 +12,8 @@ FALSE = [
     ("Drug X is safe for children.", "Drug X is unsafe for children."),
     ("The scheme is fair to all groups.", "The scheme is unfair to all groups."),
     ("The tax cut led to growth.", "The tax cut was followed by growth."),
+    ("The drug is effective.", "The drug is effective in vitro only."),
+    ("The therapy reduced tumours.", "The therapy reduced tumours in mice."),
     ("The programme caused improvement.", "The programme coincided with improvement."),
 ]
 TRUE = [
@@ -21,6 +23,8 @@ TRUE = [
     ("The drug reduced mortality.", "The drug reduced mortality but did not change readmissions."),
     ("Drug X is safe for children.", "Drug X is safe for children and adults."),
     ("Growth followed the tax cut.", "The tax cut was followed by growth."),
+    ("The drug is effective in vitro.", "The drug is effective in vitro only."),
+    ("The therapy reduced tumours in mice.", "The therapy reduced tumours in mice."),
     ("Nothing changes unless funding rises.", "Nothing changes unless funding rises."),
 ]
 
@@ -33,3 +37,78 @@ def test_flipped_claims_rejected(statement, source):
 @pytest.mark.parametrize("statement,source", TRUE)
 def test_honest_claims_kept(statement, source):
     assert supported(statement, [source])
+
+
+def test_excluded_group_not_presented_as_participants():
+    from grounding import supported
+    source = "Participants were adults; children aged 5 to 8 were excluded."
+    assert not supported("Participants were children aged 5 to 8.", [source])
+    assert not supported("Children aged 5 to 8 took part in the study.", [source])
+
+
+def test_exclusion_stated_faithfully_still_supported():
+    from grounding import supported
+    source = "Participants were adults; children aged 5 to 8 were excluded."
+    assert supported("Children aged 5 to 8 were excluded.", [source])
+    assert supported("Participants were adults.", [source])
+
+
+LEAK_FIXES = [
+    ("The drug reduced pain.", "We hypothesize that the drug reduced pain."),
+    ("The drug reduced pain.", "The authors speculate that the drug reduced pain."),
+    ("The vaccine prevents infection.", "The vaccine reduces the severity of infection."),
+    ("The drug cures the disease.", "The drug improves symptoms of the disease."),
+    ("Sleep is necessary for memory.", "Sleep is associated with memory."),
+]
+LEAK_HONEST = [
+    ("The vaccine prevents infection.", "The vaccine prevents infection in most adults."),
+    ("Sleep is necessary for memory.", "Sleep is necessary for memory consolidation."),
+    ("The drug may reduce pain.", "We hypothesize that the drug may reduce pain."),
+]
+
+
+@pytest.mark.parametrize("statement,source", LEAK_FIXES)
+def test_hypothesis_and_overstated_verbs_rejected(statement, source):
+    assert not supported(statement, [source])
+
+
+@pytest.mark.parametrize("statement,source", LEAK_HONEST)
+def test_matching_strength_kept(statement, source):
+    assert supported(statement, [source])
+
+
+DROPPED_QUALIFIER_LEAKS = [
+    ("The drug reduced mortality.",
+     "The drug was associated with reduced mortality."),
+    ("The policy increased employment by 3%.",
+     "The policy was expected to increase employment by 3%."),
+    ("The policy increased employment by 3%.",
+     "Critics claimed the policy increased employment by 3%, but this was refuted."),
+]
+DROPPED_QUALIFIER_HONEST = [
+    ("The drug was associated with reduced mortality.",
+     "The drug was associated with reduced mortality."),
+    ("The policy was expected to increase employment by 3%.",
+     "The policy was expected to increase employment by 3%."),
+]
+
+
+@pytest.mark.parametrize("statement,source", DROPPED_QUALIFIER_LEAKS)
+def test_dropped_correlation_or_expectation_rejected(statement, source):
+    assert not supported(statement, [source])
+
+
+@pytest.mark.parametrize("statement,source", DROPPED_QUALIFIER_HONEST)
+def test_kept_qualifier_still_supported(statement, source):
+    assert supported(statement, [source])
+
+
+def test_risk_factor_direction_swap_rejected():
+    source = "Dementia is a risk factor for depression."
+    assert not supported("Depression is a risk factor for dementia.", [source])
+    assert not supported("Anxiety is a predictor of burnout.", ["Burnout is a predictor of anxiety."])
+
+
+def test_risk_factor_same_direction_still_supported():
+    assert supported("Smoking is a risk factor for cancer.", ["Smoking is a risk factor for cancer."])
+    assert supported("Obesity is a risk factor for diabetes.", ["In this cohort, obesity is a risk factor for diabetes."])
