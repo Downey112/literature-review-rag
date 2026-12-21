@@ -1096,3 +1096,17 @@ def test_firms_not_households_and_claim_not_deny():
                      ["The survey covered 2,000 firms."])
     assert supported("The authors claim the method is faster.",
                      ["The authors claim the method is faster."])
+
+
+def test_fraction_word_must_match_source():
+    from grounding import supported
+    assert not supported("Treatment reduced pain by half.", ["Treatment reduced pain by a third."])
+    assert supported("Treatment reduced pain by half.", ["Treatment reduced pain by half."])
+    assert supported("Treatment reduced pain by half.", ["Treatment reduced pain by 50%."])
+
+
+def test_hedge_in_neighbouring_clause_is_not_dropped():
+    from grounding import supported
+    src = ["Weight loss was observed in participants; the intervention may have contributed."]
+    assert not supported("The intervention led to weight loss.", src)
+    assert supported("Weight loss was observed in participants.", src)
