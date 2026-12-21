@@ -1084,3 +1084,15 @@ def test_design_claims_need_source_wording():
                      ["Participants were randomly assigned to two groups."])
     assert supported("Participants were assigned to groups at random.",
                      ["Participants were randomly assigned to groups."])
+
+
+def test_firms_not_households_and_claim_not_deny():
+    from grounding import supported
+    assert not supported("The survey covered 2,000 firms.",
+                         ["The survey covered 2,000 households."])
+    assert not supported("The authors claim the method is faster.",
+                         ["The authors deny the method is faster."])
+    assert supported("The survey covered 2,000 firms.",
+                     ["The survey covered 2,000 firms."])
+    assert supported("The authors claim the method is faster.",
+                     ["The authors claim the method is faster."])
