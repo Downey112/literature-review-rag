@@ -1072,3 +1072,15 @@ class TestRatePeriod:
         from grounding import supported
         assert supported("Revenue grew 8% annually.", ["Revenue grew 8% per year."])
         assert supported("Revenue grew 8% each year.", ["Revenue grew 8% yearly."])
+
+
+def test_design_claims_need_source_wording():
+    # "randomly" / "blinded" are study-design claims the source must make
+    assert not supported("Participants were randomly assigned to groups.",
+                         ["Participants were assigned to groups by their teachers."])
+    assert not supported("The trial was double-blinded and enrolled 40 adults.",
+                         ["The trial enrolled 40 adults."])
+    assert supported("Participants were randomly assigned to groups.",
+                     ["Participants were randomly assigned to two groups."])
+    assert supported("Participants were assigned to groups at random.",
+                     ["Participants were randomly assigned to groups."])
