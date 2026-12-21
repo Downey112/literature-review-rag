@@ -1114,6 +1114,8 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
         return False
     if not _against_ok(statement, source_text) or not _pairs_ok(statement, source_text):
         return False
+    if not _fractions_ok(statement, source_text):
+        return False
     source_norm = normalise(source_text)
     for match in _DOUBLE_QUOTE.finditer(statement):
         phrase = next(g for g in match.groups() if g is not None)
@@ -1137,6 +1139,7 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
         or not _certainty_ok(statement, best)
         or not _scope_ok(statement, best)
         or not _negated_sibling_ok(statement, words, best, source_text)
+        or not _hedged_sibling_ok(statement, words, best, source_text)
     ):
         return False
     # Superlatives ("best", "all") and names ("Adam", "CIFAR-10") must be
@@ -1167,6 +1170,34 @@ def _negated_sibling_ok(statement: str, words: set, best: str, source_text: str)
         if clause != best and has_negation(clause) and not has_negation(best):
             if (words & content_words(clause)) - own:
                 return False
+    return True
+
+
+def _hedged_sibling_ok(statement: str, words: set, best: str, source_text: str) -> bool:
+    """'the intervention led to X' must not ride on 'X was observed; the
+    intervention may have contributed': a word found only in a hedged
+    neighbouring clause drags its hedge along."""
+    if set(_WORD.findall(normalise(statement))) & _HEDGES:
+        return True
+    own = content_words(best)
+    for clause in _source_clauses(source_text):
+        if clause != best and set(_WORD.findall(normalise(clause))) & _HEDGES:
+            if (words & content_words(clause)) - own:
+                return False
+    return True
+
+
+_FRACTIONS = {"half": "50", "third": "33", "quarter": "25", "fifth": "20", "tenth": "10"}
+
+
+def _fractions_ok(statement: str, source_text: str) -> bool:
+    """'by half' must not ride on 'by a third': a fraction word in the
+    claim must be in the source, as a word or as its percentage."""
+    src_words = set(_WORD.findall(normalise(source_text)))
+    src_nums = numbers_in(source_text)
+    for word in set(_WORD.findall(normalise(statement))) & set(_FRACTIONS):
+        if word not in src_words and word + "s" not in src_words and _FRACTIONS[word] not in src_nums:
+            return False
     return True
 
 
