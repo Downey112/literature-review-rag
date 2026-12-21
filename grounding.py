@@ -1003,6 +1003,43 @@ def _digitize_words(text: str) -> str:
     return "".join(out)
 
 
+_LABEL_NUM = re.compile(
+    r"\b(?P<kind>group|arm|condition|cohort|model|method|system|variant|class|algorithm)\s+"
+    r"(?P<label>[A-Z]|[0-9]|I{1,3}|IV)\b[^\d]{0,30}?(?P<num>\d+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+_NUM_YEAR = re.compile(
+    r"(?P<num>\d+(?:\.\d+)?)\s*%?[^\d;]{0,25}?\b(?:in|during|by|of)\s+(?P<year>(?:19|20)\d\d)\b"
+)
+_YEAR_NUM = re.compile(
+    r"\b(?:in|during|by)\s+(?P<year>(?:19|20)\d\d)\b[^\d;]{0,25}?(?P<num>\d+(?:\.\d+)?)"
+)
+
+
+def _pair_set(text: str) -> set[tuple[str, str]]:
+    pairs: set[tuple[str, str]] = set()
+    for clause in _clauses(_strip_cite_noise(str(text))):
+        for m in _LABEL_NUM.finditer(clause):
+            pairs.add((m["kind"].lower() + " " + m["label"].upper(), _canon_number(m["num"])))
+        for m in _NUM_YEAR.finditer(clause):
+            pairs.add(("year " + m["year"], _canon_number(m["num"])))
+        for m in _YEAR_NUM.finditer(clause):
+            pairs.add(("year " + m["year"], _canon_number(m["num"])))
+    return pairs
+
+
+def _pairs_ok(statement: str, source_text: str) -> bool:
+    """'group A scored 80' cannot ride on 'group A scored 60, group B 80',
+    and '85% in 2019' not on '85% in 2021; in 2019 it was 70%': when the
+    paper pairs a label (or year) with other numbers only, a claim that
+    pairs it with this number is a swap."""
+    theirs = _pair_set(source_text)
+    for label, number in _pair_set(statement) - theirs:
+        if any(l == label for l, _ in theirs) and any(n == number for _, n in theirs):
+            return False
+    return True
+
+
 def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> bool:
     """True only if the sources contain the statement's numbers, quoted
     phrases and most of its content words."""
@@ -1025,7 +1062,7 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
         return False
     if not _points_ok(statement, source_text) or not _to_by_ok(statement, source_text):
         return False
-    if not _against_ok(statement, source_text):
+    if not _against_ok(statement, source_text) or not _pairs_ok(statement, source_text):
         return False
     source_norm = normalise(source_text)
     for match in _DOUBLE_QUOTE.finditer(statement):
