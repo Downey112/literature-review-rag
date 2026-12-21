@@ -1040,3 +1040,22 @@ def test_counted_thing_cannot_be_swapped_for_another():
     assert not supported("The model was trained on 1M images.", ["The model was trained on 1M tokens."])
     assert not supported("The model used 5 layers.", ["The model used 5 epochs."])
     assert supported("The model was trained on 1M images.", ["The model was trained on 1M images."])
+
+
+@pytest.mark.parametrize("claim,source", [
+    ("Accuracy rose to 85% in 2019.", "Accuracy rose to 85% in 2021; in 2019 it was 70%."),
+    ("Accuracy was 85% in 2019 and 70% in 2021.", "Accuracy was 85% in 2021 and 70% in 2019."),
+    ("Group A scored 80 and group B scored 60.", "Group A scored 60 and group B scored 80."),
+    ("Group A scored 80.", "Group B scored 80, whereas group A scored 60."),
+])
+def test_swapped_label_or_year_numbers_rejected(claim, source):
+    assert not supported(claim, [source])
+
+
+@pytest.mark.parametrize("claim,source", [
+    ("In 2019 accuracy was 85%.", "Accuracy was 85% in 2019 and 70% in 2021."),
+    ("Group B scored 60.", "Group A scored 80 and group B scored 60."),
+    ("Accuracy rose to 70% in 2021.", "Accuracy rose to 70% in 2021."),
+])
+def test_correct_label_or_year_pairs_kept(claim, source):
+    assert supported(claim, [source])
