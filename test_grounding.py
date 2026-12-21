@@ -1059,3 +1059,16 @@ def test_swapped_label_or_year_numbers_rejected(claim, source):
 ])
 def test_correct_label_or_year_pairs_kept(claim, source):
     assert supported(claim, [source])
+
+
+class TestRatePeriod:
+    def test_annual_rate_not_total(self):
+        from grounding import supported
+        assert not supported("Revenue grew 8% annually.", ["Revenue grew 8% in total over the decade."])
+        assert not supported("Sales rose 5% per month.", ["Sales rose 5% per year."])
+        assert not supported("Costs rose 3% in total.", ["Costs rose 3% annually."])
+
+    def test_honest_period_paraphrase_kept(self):
+        from grounding import supported
+        assert supported("Revenue grew 8% annually.", ["Revenue grew 8% per year."])
+        assert supported("Revenue grew 8% each year.", ["Revenue grew 8% yearly."])

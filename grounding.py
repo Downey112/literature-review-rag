@@ -494,6 +494,26 @@ def _scope_ok(statement: str, source_sentence: str) -> bool:
     return need <= have
 
 
+_PERIODS = (
+    ("year", re.compile(r"\b(?:annual(?:ly)?|yearly|(?:per|a|each|every) year|year[- ]on[- ]year)\b")),
+    ("month", re.compile(r"\b(?:monthly|(?:per|a|each|every) month)\b")),
+    ("week", re.compile(r"\b(?:weekly|(?:per|a|each|every) week)\b")),
+    ("day", re.compile(r"\b(?:daily|(?:per|a|each|every) day)\b")),
+    ("total", re.compile(r"\b(?:in total|cumulative(?:ly)?|in aggregate)\b")),
+)
+
+
+def _period_tags(text: str) -> set[str]:
+    norm = normalise(text)
+    return {tag for tag, rx in _PERIODS if rx.search(norm)}
+
+
+def _period_ok(statement: str, source_text: str) -> bool:
+    """'8% annually' must not ride on '8% in total': a rate period (or
+    'in total') in the statement has to be in the source too."""
+    return _period_tags(statement) <= _period_tags(source_text)
+
+
 def _makes_claim(text: str) -> bool:
     """Negation, direction or superlative words: the text asserts something."""
     words = set(_WORD.findall(normalise(text)))
@@ -1091,7 +1111,8 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
         return False
     # Superlatives ("best", "all") and names ("Adam", "CIFAR-10") must be
     # the paper's words, not the model's.
-    return _strong_ok(statement, source_text) and _names_ok(statement, source_text)
+    return (_strong_ok(statement, source_text) and _names_ok(statement, source_text)
+            and _period_ok(statement, source_text))
 
 
 def _closest_sentence(words: set, source_text: str) -> str | None:
