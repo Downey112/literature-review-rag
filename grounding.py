@@ -287,7 +287,7 @@ def _verb_direction_ok(statement: str, source: str) -> bool:
     return True
 
 
-_COMPARATOR = re.compile(r"\b(?:outperform\w*|beat|beats|exceed\w*|surpass\w*|than)\b")
+_COMPARATOR = re.compile(r"\b(?:outperform\w*|beat|beats|exceed\w*|surpass\w*|than|(?:superior|inferior|preferable) to)\b")
 # "A decreases B" must not ride on "B decreases A". Passive wording is
 # skipped because it legitimately swaps sides ("B is decreased by A").
 _EFFECT_VERB = re.compile(
@@ -699,6 +699,13 @@ _DATA_UNITS = {
 }
 
 
+# Different kinds of place or site: '3 countries' cannot ride on '3 cities'.
+_SITE_UNITS = content_words(
+    "countries cities hospitals schools clinics regions states provinces districts "
+    "villages universities companies firms sites centers centres laboratories labs"
+)
+
+
 def _next_noun_ok(statement: str, source_text: str) -> bool:
     """'120 women' cannot ride on '120 participants, 60 women': the word
     right after a number in the claim must not be the paper's label for a
@@ -714,6 +721,8 @@ def _next_noun_ok(statement: str, source_text: str) -> bool:
             # '1M images' cannot ride on '1M tokens': the claim names a
             # thing the paper never mentions where the paper names another.
             if word in _DATA_UNITS and mine & _DATA_UNITS and word not in mine:
+                return False
+            if word in _SITE_UNITS and mine & _SITE_UNITS and word not in mine:
                 return False
     return True
 

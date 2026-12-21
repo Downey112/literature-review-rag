@@ -134,3 +134,27 @@ def test_digit_matches_spelled_out_source(statement, source):
 @pytest.mark.parametrize("statement,source", DIGIT_FALSE)
 def test_digit_not_matched_to_other_or_compound_number(statement, source):
     assert not supported(statement, [source])
+
+
+class TestSuperiorAndSiteUnits:
+    def test_superior_to_roles_swapped_rejected(self):
+        from grounding import supported
+        assert not supported("Treatment A is superior to treatment B.",
+                             ["Treatment B is superior to treatment A."])
+        assert not supported("Model X was inferior to model Y.",
+                             ["Model Y was inferior to model X."])
+
+    def test_superior_to_honest_kept(self):
+        from grounding import supported
+        assert supported("Treatment A is superior to treatment B.",
+                         ["Treatment A is superior to treatment B."])
+
+    def test_site_unit_swap_rejected(self):
+        from grounding import supported
+        assert not supported("The intervention was tested in 3 countries.",
+                             ["The intervention was tested in 3 cities."])
+
+    def test_site_unit_honest_kept(self):
+        from grounding import supported
+        assert supported("The intervention was tested in 3 cities.",
+                         ["The intervention was tested in 3 cities."])
