@@ -392,9 +392,25 @@ _STRONG = {
 }
 
 
+_DESIGN_STEMS = ("random", "blind")
+
+
+def _design_ok(statement: str, source_text: str) -> bool:
+    """'Randomly assigned' / 'blinded' are study-design claims: the source
+    must use the same word family, not just 'assigned' or 'masked'."""
+    src = normalise(source_text)
+    return all(
+        stem in src
+        for stem in _DESIGN_STEMS
+        if any(stem in w for w in _WORD.findall(normalise(statement)))
+    )
+
+
 def _strong_ok(statement: str, source_text: str) -> bool:
     """Superlatives and absolutes must be printed in the source, not
     added by the model ('the best' cannot ride on 'efficient')."""
+    if not _design_ok(statement, source_text):
+        return False
     strong = set(_WORD.findall(normalise(statement))) & _STRONG
     if not strong:
         return True
