@@ -450,6 +450,8 @@ _HEDGES = {
     "presumably", "conjecture", "conjectured",
     "expected", "projected", "predicted", "forecast", "forecasted",
     "claim", "claims", "claimed", "allegedly", "purportedly",
+    "generally", "typically", "usually", "mostly", "mainly", "largely",
+    "rarely", "occasionally", "frequently", "commonly", "normally",
 }
 _CAUSAL = {
     "cause", "causes", "caused", "causing", "causal", "causally", "leads",
