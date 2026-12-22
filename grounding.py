@@ -864,6 +864,21 @@ def _units_ok(statement: str, source_text: str) -> bool:
     )
 
 
+_MULTIPLIER = re.compile(
+    r"(?<![\w.])(\d+(?:\.\d+)?|\.\d+)(?:\s?(?:times|-?fold)\b|\s?[x\u00d7](?![\w]))", re.I
+)
+
+
+def _multiplier_ok(statement: str, source_text: str) -> bool:
+    """'3 times higher' cannot ride on '3 percent higher': a multiplier
+    (times, -fold, x) in the claim must be printed as one in the source."""
+    claimed = {_canon_number(n) for n in _MULTIPLIER.findall(_strip_cite_noise(statement))}
+    if not claimed:
+        return True
+    have = {_canon_number(n) for n in _MULTIPLIER.findall(_strip_cite_noise(source_text))}
+    return claimed <= have
+
+
 _POINTS = re.compile(
     r"(?<![\w.])(\d+(?:\.\d+)?|\.\d+)\s?(?:percentage[ -]points?|percent(?:age)? points?|pp|points?)\b",
     re.I,
@@ -1118,6 +1133,8 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
     if not _number_words_ok(statement, source_text):
         return False
     if not _numbers_bound(statement, source_text) or not _units_ok(statement, source_text):
+        return False
+    if not _multiplier_ok(statement, source_text):
         return False
     if not _swapped_head_ok(statement, source_text) or not _bounds_ok(statement, source_text):
         return False
