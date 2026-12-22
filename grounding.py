@@ -503,6 +503,25 @@ def _certainty_ok(statement: str, source_sentence: str) -> bool:
     return True
 
 
+_CONDITION_SRC = re.compile(
+    r"\b(?:unless|provided|assuming|as long as|conditional on|contingent on|if"
+    r"|only (?:under|when|if|in|for|with|among|after|during|where))\b"
+)
+_CONDITION_KEEP = {
+    "if", "when", "whenever", "unless", "provided", "assuming", "given", "under",
+    "only", "conditional", "contingent", "where", "long", "depending",
+    "depends", "dependent", "subject",
+}
+
+
+def _condition_ok(statement: str, source_sentence: str) -> bool:
+    """'robust only under strong assumptions' or 'works unless data are
+    noisy' must not become an unconditional 'robust' / 'works'."""
+    if not _CONDITION_SRC.search(normalise(source_sentence)):
+        return True
+    return bool(set(_WORD.findall(normalise(statement))) & _CONDITION_KEEP)
+
+
 _SCOPE = re.compile(
     r"\b(?:in[- ]vitro|in[- ]silico|in[- ]vivo|in (?:mice|rats|animals|simulations?|cell cultures?)"
     r"|(?:mouse|rat|animal|simulated|preliminary|pilot)(?= (?:model|study|data|trial|experiment|results?)))\b"
@@ -1193,6 +1212,7 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
         or not _opposites_ok(statement, best)
         or not _certainty_ok(statement, best)
         or not _scope_ok(statement, best)
+        or not _condition_ok(statement, best)
         or not _negated_sibling_ok(statement, words, best, source_text)
         or not _hedged_sibling_ok(statement, words, best, source_text)
     ):
