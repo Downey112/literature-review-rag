@@ -961,13 +961,30 @@ _METRICS = {
 }
 
 
+_RATE_KIND = re.compile(r"\b([a-z]{4,})[ -](?:rate|rates|ratio)\b")
+_RATE_FILLER = {
+    "that", "this", "with", "than", "their", "overall", "average", "mean",
+    "base", "growth", "were", "which", "also", "high", "higher", "lower",
+}
+
+
 def _metrics_ok(statement: str, source_text: str) -> bool:
     """'92% accuracy' cannot ride on '92% recall': when the claim has a
     number, every metric it names must be a metric the source names."""
     if not numbers_in(statement):
         return True
     found = lambda t: {_METRICS[w] for w in _WORD.findall(normalise(t)) if w in _METRICS}
-    return found(statement) <= found(source_text)
+    if not found(statement) <= found(source_text):
+        return False
+    # '5% error rate' cannot ride on '5% dropout rate': the word naming the
+    # kind of rate must appear in the paper.
+    source_words = set(_WORD.findall(normalise(source_text)))
+    for m in _RATE_KIND.finditer(normalise(statement)):
+        kind = m.group(1)
+        if kind in _RATE_FILLER or kind in source_words or _root_in(kind, source_words):
+            continue
+        return False
+    return True
 
 
 def _swapped_head_ok(statement: str, source_text: str) -> bool:

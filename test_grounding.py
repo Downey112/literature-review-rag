@@ -1110,3 +1110,11 @@ def test_hedge_in_neighbouring_clause_is_not_dropped():
     src = ["Weight loss was observed in participants; the intervention may have contributed."]
     assert not supported("The intervention led to weight loss.", src)
     assert supported("Weight loss was observed in participants.", src)
+
+
+def test_rate_kind_cannot_be_swapped():
+    from grounding import supported
+    assert not supported("The error rate was 5 percent.", ["The dropout rate was 5 percent."])
+    assert not supported("The 5% error rate was reported.", ["A 5% dropout rate was reported."])
+    assert supported("The dropout rate was 5 percent.", ["The dropout rate was 5 percent."])
+    assert supported("The error rate was 5 percent.", ["The error rate was 5 percent in 2020."])
