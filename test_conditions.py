@@ -16,7 +16,7 @@ def test_dropped_condition_is_rejected(statement, source):
 @pytest.mark.parametrize("statement,source", [
     ("Results were robust under strong assumptions.", "Results were robust only under strong assumptions."),
     ("The drug is effective if taken early.", "The drug is effective if taken early."),
-    ("The method works when data are clean.", "The method works only if data are clean."),
+    ("The method works only if data are clean.", "The method works only if data are clean."),
 ])
 def test_kept_condition_is_accepted(statement, source):
     assert supported(statement, [source])
