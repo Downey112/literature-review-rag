@@ -1118,3 +1118,10 @@ def test_rate_kind_cannot_be_swapped():
     assert not supported("The 5% error rate was reported.", ["A 5% dropout rate was reported."])
     assert supported("The dropout rate was 5 percent.", ["The dropout rate was 5 percent."])
     assert supported("The error rate was 5 percent.", ["The error rate was 5 percent in 2020."])
+
+
+def test_multiplier_claim_needs_multiplier_in_source():
+    from grounding import supported
+    assert not supported("Costs were 3 times higher.", ["Costs were 3 percent higher."])
+    assert not supported("Costs rose 2x.", ["Costs rose 2%."])
+    assert supported("Costs were 3 times higher.", ["Costs were 3 times higher in 2020."])
