@@ -1125,3 +1125,11 @@ def test_multiplier_claim_needs_multiplier_in_source():
     assert not supported("Costs were 3 times higher.", ["Costs were 3 percent higher."])
     assert not supported("Costs rose 2x.", ["Costs rose 2%."])
     assert supported("Costs were 3 times higher.", ["Costs were 3 times higher in 2020."])
+
+
+def test_dropping_a_frequency_hedge_is_not_supported():
+    # "generally safe in most cases" must not become a flat "is safe".
+    src = "The drug is generally safe in most cases but caused severe nausea."
+    assert not supported("The drug is safe.", [src])
+    assert supported("The drug is generally safe.", [src])
+    assert not supported("Patients usually recover.", ["Patients rarely recover."]) 
