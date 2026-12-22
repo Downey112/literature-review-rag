@@ -1144,3 +1144,10 @@ def test_doubled_supported_when_source_says_so():
     assert supported("Sales doubled after the campaign.", ["Sales doubled after the campaign."])
     assert supported("Sales doubled after the campaign.", ["Sales rose twofold after the campaign."])
     assert supported("Sales doubled after the campaign.", ["Sales rose by 100% after the campaign."])
+
+
+def test_quantity_word_does_not_replace_a_removed_hedge():
+    src = "Treatment may reduce pain in some patients."
+    assert not supported("Treatment reduces pain in some patients.", [src])
+    assert supported("Treatment may reduce pain in some patients.", [src])
+    assert supported("Treatment might lower pain in some patients.", [src])

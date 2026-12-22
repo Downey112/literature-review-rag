@@ -453,6 +453,13 @@ _HEDGES = {
     "generally", "typically", "usually", "mostly", "mainly", "largely",
     "rarely", "occasionally", "frequently", "commonly", "normally",
 }
+# Hedges that only limit how many/how often ("some", "usually") do not
+# stand in for a hedge on how sure the paper is ("may", "suggests").
+_QUANTITY_HEDGES = {
+    "sometimes", "some", "often", "partly", "partially", "tend", "tends",
+    "generally", "typically", "usually", "mostly", "mainly", "largely",
+    "rarely", "occasionally", "frequently", "commonly", "normally",
+}
 _CAUSAL = {
     "cause", "causes", "caused", "causing", "causal", "causally", "leads",
     "lead", "led", "results", "resulted", "result", "because", "produces",
@@ -487,6 +494,10 @@ def _certainty_ok(statement: str, source_sentence: str) -> bool:
     st = set(_WORD.findall(normalise(statement)))
     src = set(_WORD.findall(normalise(source_sentence)))
     if src & _HEDGES and not st & _HEDGES:
+        return False
+    # "may reduce pain in some patients" must not become "reduces pain in
+    # some patients": "some" is not a substitute for "may".
+    if src & (_HEDGES - _QUANTITY_HEDGES) and not st & (_HEDGES - _QUANTITY_HEDGES):
         return False
     if st & _CAUSAL and not src & _CAUSAL and src & _CORRELATIONAL:
         return False
