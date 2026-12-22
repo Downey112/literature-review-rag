@@ -881,6 +881,25 @@ def _multiplier_ok(statement: str, source_text: str) -> bool:
     return claimed <= have
 
 
+_MAGNITUDE = re.compile(
+    r"\b(doubl\w*|tripl\w*|quadrupl\w*|halv\w*|twice|thrice|(?:two|three|four|five|ten)-?fold)\b", re.I
+)
+_MAGNITUDE_SOURCE_OK = re.compile(
+    r"\b(?:doubl\w*|tripl\w*|quadrupl\w*|halv\w*|twice|thrice|half|(?:two|three|four|five|ten)-?fold"
+    r"|\d+(?:\.\d+)?\s?(?:times|-?fold)|\d+(?:\.\d+)?\s?[x\u00d7])(?!\w)|\b(?:100|200|300|50)\s?(?:%|percent)",
+    re.I,
+)
+
+
+def _magnitude_ok(statement: str, source_text: str) -> bool:
+    """'doubled' / 'halved' / 'twofold' is a precise size claim: it cannot
+    ride on a source that only says 'increased'. The source must itself use
+    a magnitude word, a multiplier, or a matching round percentage."""
+    if not _MAGNITUDE.search(statement):
+        return True
+    return bool(_MAGNITUDE_SOURCE_OK.search(source_text))
+
+
 _POINTS = re.compile(
     r"(?<![\w.])(\d+(?:\.\d+)?|\.\d+)\s?(?:percentage[ -]points?|percent(?:age)? points?|pp|points?)\b",
     re.I,
@@ -1136,7 +1155,7 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
         return False
     if not _numbers_bound(statement, source_text) or not _units_ok(statement, source_text):
         return False
-    if not _multiplier_ok(statement, source_text):
+    if not _multiplier_ok(statement, source_text) or not _magnitude_ok(statement, source_text):
         return False
     if not _swapped_head_ok(statement, source_text) or not _bounds_ok(statement, source_text):
         return False

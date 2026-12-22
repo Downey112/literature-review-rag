@@ -1133,3 +1133,14 @@ def test_dropping_a_frequency_hedge_is_not_supported():
     assert not supported("The drug is safe.", [src])
     assert supported("The drug is generally safe.", [src])
     assert not supported("Patients usually recover.", ["Patients rarely recover."]) 
+
+
+def test_doubled_not_supported_by_plain_increase():
+    assert not supported("Sales doubled after the campaign.", ["Sales increased after the campaign."])
+    assert not supported("The cost was halved after the change.", ["The cost fell after the change."])
+
+
+def test_doubled_supported_when_source_says_so():
+    assert supported("Sales doubled after the campaign.", ["Sales doubled after the campaign."])
+    assert supported("Sales doubled after the campaign.", ["Sales rose twofold after the campaign."])
+    assert supported("Sales doubled after the campaign.", ["Sales rose by 100% after the campaign."])
