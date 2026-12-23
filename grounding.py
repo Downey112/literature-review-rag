@@ -278,6 +278,8 @@ _OPPOSITE_SETS = (
     ({"conclude", "concludes", "concluded", "concluding"},
      {"question", "questions", "questioned", "questioning", "doubt", "doubts", "doubted"}),
     ({"proposed"}, {"baseline", "baselines"}),
+    ({"better", "superior", "outperforms", "outperformed", "outperform", "exceeds", "exceeded", "surpasses", "surpassed"},
+     {"comparable", "similar", "equivalent", "equal", "equally", "noninferior", "indistinguishable"}),
     ({"both"}, {"neither", "none"}),
     ({"robust", "robustness", "stable", "reliable", "unaffected", "invariant", "immune"},
      {"sensitive", "fragile", "unstable", "brittle", "unreliable"}),
