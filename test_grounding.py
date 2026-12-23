@@ -1203,3 +1203,26 @@ def test_conclude_proposed_both_honest_cases_still_pass():
                      ["Accuracy was 80% for the proposed method and 70% for the baseline."])
     assert supported("The result held in both groups.",
                      ["The result held in both groups."])
+
+
+# Intended / proposed actions must not become completed facts.
+import pytest as _pytest_intent
+
+
+@_pytest_intent.mark.parametrize("statement,source", [
+    ("The tax was removed.", "The tax was proposed to be removed."),
+    ("The company launched the product.", "The company plans to launch the product."),
+    ("The team built the system.", "The team intends to build the system."),
+    ("Policy reduced emissions.", "Policy is intended to reduce emissions."),
+    ("The method was adopted.", "The method was recommended to be adopted."),
+    ("The fund was cut.", "The fund is scheduled to be cut."),
+])
+def test_intended_action_is_not_a_completed_fact(statement, source):
+    from grounding import supported
+    assert not supported(statement, [source])
+
+
+def test_intended_action_kept_when_statement_keeps_the_hedge():
+    from grounding import supported
+    assert supported("The company plans to launch the product.",
+                     ["The company plans to launch the product."])
