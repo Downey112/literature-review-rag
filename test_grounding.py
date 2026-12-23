@@ -770,6 +770,8 @@ def test_honest_metric_and_certainty_claims_still_supported(claim, source):
     ("Trained on 1 million images.", "Trained on 1 billion images."),
     ("The algorithm runs in linear time.", "The algorithm runs in quadratic time."),
     ("The effect persisted after 12 months.", "The effect disappeared after 12 months."),
+    ("Performance was better than human experts.", "Performance was comparable to human experts."),
+    ("The new method was superior to the baseline.", "The new method was equivalent to the baseline."),
     ("Participants were randomly assigned to groups.", "Participants were assigned to groups by convenience."),
     ("Dropout was higher in the control group.", "Dropout was higher in the treatment group."),
     ("Sleep deprivation impairs memory in rats.", "Sleep deprivation impairs memory in humans."),
