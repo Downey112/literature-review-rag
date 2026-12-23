@@ -497,6 +497,10 @@ _HEDGES = {
     "claim", "claims", "claimed", "allegedly", "purportedly",
     "generally", "typically", "usually", "mostly", "mainly", "largely",
     "rarely", "occasionally", "frequently", "commonly", "normally",
+    # intended or proposed, not done: "plans to launch" is not "launched"
+    "proposed", "proposes", "plans", "planned", "intend", "intends",
+    "intended", "scheduled", "supposed", "recommended", "pending",
+    "aims", "aimed",
 }
 # Hedges that only limit how many/how often ("some", "usually") do not
 # stand in for a hedge on how sure the paper is ("may", "suggests").
