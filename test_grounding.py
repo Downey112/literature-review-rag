@@ -1151,3 +1151,17 @@ def test_quantity_word_does_not_replace_a_removed_hedge():
     assert not supported("Treatment reduces pain in some patients.", [src])
     assert supported("Treatment may reduce pain in some patients.", [src])
     assert supported("Treatment might lower pain in some patients.", [src])
+
+
+def test_imperial_unit_cannot_ride_on_metric():
+    assert not supported("Treatment led to weight loss of 5 kg.",
+                         ["Treatment led to weight loss of 5 lb."])
+    assert supported("Treatment led to weight loss of 5 kilograms.",
+                     ["Treatment led to weight loss of 5 kg."])
+
+
+def test_due_to_needs_causal_source():
+    assert not supported("Revenue grew 12% due to the campaign.",
+                         ["Revenue grew 12% and the campaign ran during the same period."])
+    assert supported("Revenue grew 12% due to the campaign.",
+                     ["Revenue grew 12% due to the campaign."])
