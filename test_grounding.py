@@ -1165,3 +1165,19 @@ def test_due_to_needs_causal_source():
                          ["Revenue grew 12% and the campaign ran during the same period."])
     assert supported("Revenue grew 12% due to the campaign.",
                      ["Revenue grew 12% due to the campaign."])
+
+
+_SCREEN = ["Higher screen time was associated with lower sleep quality in 412 adolescents (r = -0.31)."]
+
+
+def test_direction_word_must_stay_on_its_own_noun():
+    from grounding import supported
+    assert not supported("Screen time was associated with higher sleep quality in 412 adolescents.", _SCREEN)
+    assert not supported("Lower screen time was associated with lower sleep quality in 412 adolescents.", _SCREEN)
+    assert not supported("Higher screen time was associated with higher sleep quality.", _SCREEN)
+
+
+def test_direction_word_honest_paraphrases_still_pass():
+    from grounding import supported
+    assert supported("Higher screen time was associated with lower sleep quality in 412 adolescents.", _SCREEN)
+    assert supported("Lower sleep quality was associated with higher screen time in 412 adolescents.", _SCREEN)

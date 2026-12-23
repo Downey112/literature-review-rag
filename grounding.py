@@ -212,6 +212,23 @@ def _direction_ok(statement: str, source: str) -> bool:
     return True
 
 
+def _direction_bound_ok(statement: str, source: str) -> bool:
+    """'higher sleep quality' must not ride on 'higher screen time ...
+    lower sleep quality': a direction word glued to a noun in the claim
+    must not meet only the opposite direction on that noun in the paper."""
+    def pairs(text):
+        tokens = _WORD.findall(normalise(text))
+        found = set()
+        for word, nxt in zip(tokens, tokens[1:]):
+            sign = 1 if word in _UP else -1 if word in _DOWN else 0
+            if sign and nxt not in _UP and nxt not in _DOWN and nxt not in _STOPWORDS and len(nxt) > 2:
+                found.add((sign, nxt[:5]))
+        return found
+    mine, theirs = pairs(statement), pairs(source)
+    return not any((-sign, noun) in theirs and (sign, noun) not in theirs
+                   for sign, noun in mine)
+
+
 _OPPOSITE_SETS = (
     ({"man", "men", "male", "males", "boy", "boys"},
      {"woman", "women", "female", "females", "girl", "girls"}),
@@ -1228,6 +1245,8 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
     if not _swapped_head_ok(statement, source_text) or not _bounds_ok(statement, source_text):
         return False
     if not _trailing_bound(statement, source_text) or not _number_direction_ok(statement, source_text):
+        return False
+    if not _direction_bound_ok(statement, source_text):
         return False
     if not _next_noun_ok(statement, source_text) or not _elided_clause_ok(statement, source_text):
         return False
