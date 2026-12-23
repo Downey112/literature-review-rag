@@ -158,3 +158,24 @@ class TestSuperiorAndSiteUnits:
         from grounding import supported
         assert supported("The intervention was tested in 3 cities.",
                          ["The intervention was tested in 3 cities."])
+
+
+@pytest.mark.parametrize("statement,source", [
+    ("The result is statistically significant.",
+     "The result was marginally significant (p=0.08)."),
+    ("The drug significantly lowered pain.",
+     "The drug lowered pain, a borderline significant effect."),
+    ("The difference was significant.",
+     "The difference was nearly statistically significant."),
+])
+def test_weak_significance_not_upgraded(statement, source):
+    assert not supported(statement, [source])
+
+
+@pytest.mark.parametrize("statement,source", [
+    ("The result was marginally significant.",
+     "The result was marginally significant (p=0.08)."),
+    ("The result is significant.", "The result was significant (p<0.01)."),
+])
+def test_weak_significance_kept_when_faithful(statement, source):
+    assert supported(statement, [source])
