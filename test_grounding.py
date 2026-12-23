@@ -1181,3 +1181,23 @@ def test_direction_word_honest_paraphrases_still_pass():
     from grounding import supported
     assert supported("Higher screen time was associated with lower sleep quality in 412 adolescents.", _SCREEN)
     assert supported("Lower sleep quality was associated with higher screen time in 412 adolescents.", _SCREEN)
+
+
+def test_conclude_not_upgraded_from_question_and_proposed_not_baseline():
+    from grounding import supported
+    assert not supported("The authors conclude the intervention is effective.",
+                         ["The authors question whether the intervention is effective."])
+    assert not supported("Accuracy was 80% for the proposed method.",
+                         ["Accuracy was 80% for the baseline method."])
+    assert not supported("The result held in both groups.",
+                         ["The result held in one group but not the other."])
+
+
+def test_conclude_proposed_both_honest_cases_still_pass():
+    from grounding import supported
+    assert supported("The authors conclude the intervention is effective.",
+                     ["The authors conclude that the intervention is effective."])
+    assert supported("Accuracy was 80% for the proposed method.",
+                     ["Accuracy was 80% for the proposed method and 70% for the baseline."])
+    assert supported("The result held in both groups.",
+                     ["The result held in both groups."])
