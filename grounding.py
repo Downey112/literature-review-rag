@@ -466,9 +466,11 @@ _CAUSAL = {
     "produced", "drives", "drove", "driven", "triggers", "triggered",
     "prevents", "prevent", "prevented", "cures", "cure", "cured",
     "eliminates", "eliminated", "eliminate", "necessary", "essential",
+    "due", "owing", "attributable",
 }
 _EXPLICIT_CAUSAL = {
     "cause", "causes", "caused", "causing", "causal", "causally", "because",
+    "due", "owing", "attributable",
 }
 _CORRELATIONAL = {
     "followed", "coincided", "accompanied",
@@ -969,6 +971,19 @@ _UNIT_WORDS = {
     "week", "weeks", "month", "months", "year", "years", "ms", "mg", "kg",
     "g", "km", "m", "cm", "mm", "gb", "mb", "kb", "tb", "hz", "khz", "mhz",
     "ghz", "epoch", "epochs", "participants", "patients", "samples",
+    "lb", "lbs", "pound", "pounds", "oz", "ounce", "ounces", "mi", "mile",
+    "miles", "ft", "feet", "foot", "inch", "inches", "mph", "kph",
+    "kilogram", "kilograms", "gram", "grams", "kilometer", "kilometers",
+    "kilometre", "kilometres", "meter", "meters", "metre", "metres",
+}
+# Spellings of the same unit, so '5 kg' still matches '5 kilograms'.
+_UNIT_ALIASES = {
+    "kilogram": "kg", "kilograms": "kg", "gram": "g", "grams": "g",
+    "kilometer": "km", "kilometers": "km", "kilometre": "km",
+    "kilometres": "km", "meter": "m", "meters": "m", "metre": "m",
+    "metres": "m", "pound": "lb", "pounds": "lb", "lbs": "lb",
+    "ounce": "oz", "ounces": "oz", "mile": "mi", "miles": "mi",
+    "inch": "in", "inches": "in", "foot": "ft", "feet": "ft",
 }
 _NUMBER_UNIT_WORD = re.compile(
     r"(?<![\w.])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)\s?([A-Za-z]+)"
@@ -980,6 +995,7 @@ def _unit_words(text: str) -> dict[str, set[str]]:
     for m in _NUMBER_UNIT_WORD.finditer(_strip_cite_noise(text)):
         word = m.group(2).lower()
         if word in _UNIT_WORDS:
+            word = _UNIT_ALIASES.get(word, word)
             found.setdefault(_canon_number(m.group(1)), set()).add(word)
     return found
 
