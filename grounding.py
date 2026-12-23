@@ -411,10 +411,32 @@ def _design_ok(statement: str, source_text: str) -> bool:
     )
 
 
+_WEAK_SIG = re.compile(
+    r"\b(?:marginal(?:ly)?|borderline|nearly|almost|approach(?:ed|es|ing)?"
+    r"|trend(?:s|ed|ing)?(?: towards?)?)\W+(?:\w+\W+){0,2}?significan\w*"
+)
+_WEAK_WORDS = {"marginal", "marginally", "borderline", "nearly", "almost",
+               "approach", "approached", "approaches", "approaching",
+               "trend", "trends", "trended", "trending"}
+
+
+def _significance_ok(statement: str, source_text: str) -> bool:
+    """'marginally significant (p = 0.08)' must not become plain
+    'statistically significant'."""
+    if not _WEAK_SIG.search(normalise(source_text)):
+        return True
+    st = normalise(statement)
+    if "significan" not in st:
+        return True
+    return bool(set(_WORD.findall(st)) & _WEAK_WORDS)
+
+
 def _strong_ok(statement: str, source_text: str) -> bool:
     """Superlatives and absolutes must be printed in the source, not
     added by the model ('the best' cannot ride on 'efficient')."""
     if not _design_ok(statement, source_text):
+        return False
+    if not _significance_ok(statement, source_text):
         return False
     strong = set(_WORD.findall(normalise(statement))) & _STRONG
     if not strong:
