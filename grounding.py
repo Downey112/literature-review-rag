@@ -275,6 +275,10 @@ _OPPOSITE_SETS = (
      {"deny", "denies", "denied", "denying", "refute", "refutes", "refuted",
       "dispute", "disputes", "disputed", "reject", "rejects", "rejected"}),
     ({"well", "good"}, {"poorly", "poor", "badly"}),
+    ({"conclude", "concludes", "concluded", "concluding"},
+     {"question", "questions", "questioned", "questioning", "doubt", "doubts", "doubted"}),
+    ({"proposed"}, {"baseline", "baselines"}),
+    ({"both"}, {"neither", "none"}),
     ({"robust", "robustness", "stable", "reliable", "unaffected", "invariant", "immune"},
      {"sensitive", "fragile", "unstable", "brittle", "unreliable"}),
     ({"necessary", "required", "essential"}, {"sufficient"}),
@@ -1259,6 +1263,10 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
     if not _fractions_ok(statement, source_text):
         return False
     source_norm = normalise(source_text)
+    # "both" must not ride on "one group but not the other".
+    if (re.search(r"\bboth\b", normalise(statement))
+            and re.search(r"\bbut not (?:in )?the other\b", source_norm)):
+        return False
     for match in _DOUBLE_QUOTE.finditer(statement):
         phrase = next(g for g in match.groups() if g is not None)
         if normalise(phrase) not in source_norm:
