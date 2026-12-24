@@ -368,7 +368,7 @@ def _roles_ok(statement: str, source: str) -> bool:
     return not (left & src_right and right & src_left)
 
 
-_ONLY_COND = re.compile(r"\bonly (?:when|if|in|for|after|during|with|among)\b")
+_ONLY_COND = re.compile(r"\bonly (?:when|if|in|for|after|during|with|among|on|at|within|against|to|by|across|between)\b")
 
 
 def _opposites_ok(statement: str, source: str) -> bool:
