@@ -777,6 +777,36 @@ def _trailing_bound(statement: str, source_text: str) -> bool:
     return True
 
 
+_LABEL_NOUNS = (r"dataset|data set|group|arm|cohort|condition|trial|experiment|task|"
+                r"setting|site|phase|study|sample|benchmark|scenario")
+_LABELLED = re.compile(rf"\b({_LABEL_NOUNS})\s+([A-Za-z]|\d{{1,2}}|[IV]{{1,3}})\b")
+
+
+def _labelled_numbers(text: str) -> dict[str, set[tuple[str, str]]]:
+    """{number -> {(noun, label)}}: '90% on dataset B' ties 90 to ('dataset', 'b')."""
+    found: dict[str, set[tuple[str, str]]] = {}
+    real = numbers_in(text)
+    for clause in _clauses(_strip_cite_noise(_MATH.sub(" ", str(text)))):
+        for m in _LABELLED.finditer(clause):
+            before = [n for n in numbers_list(clause[:m.start()]) if n in real]
+            if before:
+                found.setdefault(_canon_number(before[-1]), set()).add(
+                    (m.group(1).lower().replace(" ", ""), m.group(2).lower()))
+    return found
+
+
+def _labelled_ok(statement: str, source_text: str) -> bool:
+    """'90% on dataset A' cannot ride on '90% on dataset B and 70% on dataset
+    A': a one-letter or numbered label the claim gives a number must be the
+    label the paper gives that same number."""
+    source = _labelled_numbers(source_text)
+    for number, pairs in _labelled_numbers(statement).items():
+        have = source.get(number)
+        if have and not pairs <= have:
+            return False
+    return True
+
+
 def _next_nouns(text: str) -> dict[str, set[str]]:
     """{number -> first content word after it in its clause}: '60 women'
     binds 'women' to 60."""
@@ -1266,7 +1296,7 @@ def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> b
         return False
     if not _against_ok(statement, source_text) or not _pairs_ok(statement, source_text):
         return False
-    if not _fractions_ok(statement, source_text):
+    if not _fractions_ok(statement, source_text) or not _labelled_ok(statement, source_text):
         return False
     source_norm = normalise(source_text)
     # "both" must not ride on "one group but not the other".
