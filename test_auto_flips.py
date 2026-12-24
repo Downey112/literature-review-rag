@@ -196,3 +196,12 @@ def test_only_on_restriction_cannot_be_dropped(statement, source):
 ])
 def test_only_on_restriction_kept_is_fine(statement, source):
     assert supported(statement, [source]) is True
+
+
+def test_number_cannot_move_to_other_dataset_label():
+    from grounding import supported
+    src = ["Accuracy was 90% on dataset B and 70% on dataset A."]
+    assert not supported("Accuracy was 90% on dataset A.", src)
+    assert not supported("Accuracy was 70% on group 2.", ["Accuracy was 70% in group 1 and 50% in group 2."])
+    assert supported("Accuracy was 90% on dataset B.", src)
+    assert supported("On dataset A, 70% was reached.", ["Results: 70% on dataset A was reached."])
