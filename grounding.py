@@ -1027,6 +1027,9 @@ _POINTS = re.compile(
 _TO_BY = re.compile(r"\b(to|by)\s+(?:[$€£]\s?)?(\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)", re.I)
 
 
+_FROM_NUM = re.compile(r"\bfrom\s+(?:[$€£]\s?)?(\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)", re.I)
+
+
 def _to_by_ok(statement: str, source_text: str) -> bool:
     """'fell to 5' (a level) cannot ride on 'fell by 5' (a change), or the
     reverse: if the claim says 'to N'/'by N' and the source only has N after
@@ -1038,6 +1041,11 @@ def _to_by_ok(statement: str, source_text: str) -> bool:
     for word, num in pairs(statement):
         other = "by" if word == "to" else "to"
         if (word, num) not in have and (other, num) in have:
+            return False
+    # 'fell to 3%' cannot ride on 'fell from 3% to 2%': 3 is where it started.
+    starts = {_canon_number(n) for n in _FROM_NUM.findall(_strip_cite_noise(source_text))}
+    for word, num in pairs(statement):
+        if word == "to" and ("to", num) not in have and num in starts:
             return False
     return True
 
