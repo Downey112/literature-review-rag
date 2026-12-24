@@ -1226,3 +1226,24 @@ def test_intended_action_kept_when_statement_keeps_the_hedge():
     from grounding import supported
     assert supported("The company plans to launch the product.",
                      ["The company plans to launch the product."])
+
+
+def test_multi_label_citation_cannot_hide_a_contradicting_paper():
+    from grounding import verify_answer, NO_ANSWER
+    labels = {
+        "E1": "Smith found that the drug reduced pain in 40 patients.",
+        "E2": "Lee found that the drug did not reduce pain in 200 patients.",
+        "E3": "Wu found that the drug reduced pain in 80 patients.",
+    }
+    for leak in [
+        "The drug reduced pain [E1, E2].",
+        "Smith and Lee both found the drug reduced pain [E1, E2].",
+        "Both studies found the drug did not reduce pain [E1, E2].",
+    ]:
+        assert verify_answer(leak, labels, 3)[0] == NO_ANSWER, leak
+    for honest in [
+        "The drug reduced pain [E1, E3].",
+        "The drug reduced pain in 40 patients [E1].",
+        "The drug did not reduce pain [E2].",
+    ]:
+        assert verify_answer(honest, labels, 3)[0] != NO_ANSWER, honest
