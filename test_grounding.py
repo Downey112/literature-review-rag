@@ -1260,3 +1260,11 @@ def test_swapped_roles_with_regular_ed_verbs_are_rejected():
                          ["Sleep quality affected noise."])
     assert supported("Anxiety predicted later depression.",
                      ["Anxiety predicted later depression in adolescents."])
+
+
+def test_recommend_against_not_flipped_to_recommend():
+    src = "The authors recommend against adopting the policy."
+    assert not supported("The authors recommend adopting the policy.", [src])
+    assert supported("The authors recommend against adopting the policy.", [src])
+    assert not supported("The authors recommend against adopting the policy.",
+                         ["The authors recommend adopting the policy."])
