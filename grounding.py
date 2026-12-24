@@ -371,6 +371,10 @@ def _roles_ok(statement: str, source: str) -> bool:
 _ONLY_COND = re.compile(r"\bonly (?:when|if|in|for|after|during|with|among|on|at|within|against|to|by|across|between)\b")
 
 
+_STANCE_AGAINST = re.compile(
+    r"\b(?:recommend|advise|advocate|argue|caution|warn|decide|vote|rule|speak|counsel)\w*\s+(?:strongly\s+)?against\b")
+
+
 def _opposites_ok(statement: str, source: str) -> bool:
     """'women' in the claim must not ride on a source that only says
     'men' (and the same for adults/children, before/after, ...)."""
@@ -378,6 +382,9 @@ def _opposites_ok(statement: str, source: str) -> bool:
     src = set(_WORD.findall(normalise(source)))
     # "only when/if/in ..." restricts a condition; dropping "only" widens it.
     if _ONLY_COND.search(normalise(source)) and not _ONLY_COND.search(normalise(statement)):
+        return False
+    # "recommend against X" must not become "recommend X" (and back).
+    if bool(_STANCE_AGAINST.search(normalise(source))) != bool(_STANCE_AGAINST.search(normalise(statement))):
         return False
     for a, b in _OPPOSITE_SETS:
         for mine, other in ((a, b), (b, a)):
