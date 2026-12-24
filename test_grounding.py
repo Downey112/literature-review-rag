@@ -1268,3 +1268,9 @@ def test_recommend_against_not_flipped_to_recommend():
     assert supported("The authors recommend against adopting the policy.", [src])
     assert not supported("The authors recommend against adopting the policy.",
                          ["The authors recommend adopting the policy."])
+
+
+def test_to_level_not_taken_from_starting_value():
+    from grounding import supported
+    assert not supported("Inflation fell to 3%.", ["Inflation fell from 3% to 2%."])
+    assert supported("Unemployment fell to 4%.", ["Unemployment fell to 4% in 2020."])
