@@ -1614,6 +1614,44 @@ def _cross_label_comparison_ok(plain: str, sources: list[str]) -> bool:
     return (counts[0] > counts[1]) == (m.group(1) in _CMP_MORE)
 
 
+_CONTRAST = re.compile(r"\b(?:but|whereas|while|however|although|though|yet|unlike|differ\w*|mixed|conflict\w*|contrast\w*|disagree\w*|inconsistent)\b")
+
+
+def _labels_agree_ok(plain: str, sources: list[str]) -> bool:
+    """'The drug reduced pain [E1, E2]' must not hide that E2 says it did
+    NOT: when one cited paper talks about the same thing with the opposite
+    polarity, the sentence has to say the papers differ."""
+    if len(sources) < 2 or _CONTRAST.search(normalise(plain)):
+        return True
+    words = content_words(_BRACKET_CITE.sub(" ", _PAGE_CITE.sub(" ", plain)))
+    for source in sources:
+        best = _closest_sentence(words, source)
+        if best is None:
+            continue
+        mine, theirs = _negated_words(plain), _negated_words(best)
+        if has_negation(plain) != has_negation(best) or mine or theirs:
+            if any(_same_stem(w, words) for w in theirs - mine) and not has_negation(plain):
+                return False
+            if any(_same_stem(w, content_words(best)) for w in mine) and not has_negation(best):
+                return False
+    return True
+
+
+def _same_stem(word: str, words: set[str]) -> bool:
+    return any(word[:5] == w[:5] for w in words)
+
+
+def _negated_words(text: str) -> set[str]:
+    """Content words within three words after a negation: 'did not reduce
+    pain in 200 patients' -> reduce, pain, patients."""
+    tokens = _WORD.findall(normalise(text))
+    out: set[str] = set()
+    for i, tok in enumerate(tokens):
+        if tok in _NEGATIONS:
+            out |= content_words(" ".join(tokens[i + 1:i + 4]))
+    return out
+
+
 def _statement_ok(statement: str, label_texts: dict) -> bool:
     labels = []
     for group in _LABEL_GROUP.findall(statement):
@@ -1626,6 +1664,8 @@ def _statement_ok(statement: str, label_texts: dict) -> bool:
     if not supported(plain, sources):
         return False
     if not _cross_label_comparison_ok(plain, sources):
+        return False
+    if not _labels_agree_ok(plain, sources):
         return False
     # With several labels, the statement's numbers must appear in the
     # sources in the order the labels are cited: 80/90 can't swap papers.
