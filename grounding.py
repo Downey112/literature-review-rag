@@ -320,7 +320,7 @@ _COMPARATOR = re.compile(r"\b(?:outperform\w*|beat|beats|exceed\w*|surpass\w*|th
 # skipped because it legitimately swaps sides ("B is decreased by A").
 _EFFECT_VERB = re.compile(
     r"\b(?:(?:decrease|increase|reduce|raise|lower|improve|worsen|predict|cause|affect|influence|drive"
-    r"|impair|enhance|promote|inhibit|boost|prevent|trigger|induce|mitigate|hinder|undermine|strengthen|weaken|determine)(?:s|d)?"
+    r"|impair|enhance|promote|inhibit|boost|prevent|trigger|induce|mitigate|hinder|undermine|strengthen|weaken|determine)(?:s|d|ed)?"
     r"|(?:lead|leads|led) to|(?:result|results|resulted) in|(?:contribute|contributes|contributed) to"
     r"|(?:risk factors?|predictors?|determinants?|causes?|drivers?|precursors?) (?:for|of))\b")
 _PASSIVE = re.compile(r"\b(?:with|from|through|via|when|if|as|after|following)\b")
