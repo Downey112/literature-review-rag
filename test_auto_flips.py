@@ -179,3 +179,20 @@ def test_weak_significance_not_upgraded(statement, source):
 ])
 def test_weak_significance_kept_when_faithful(statement, source):
     assert supported(statement, [source])
+
+
+@pytest.mark.parametrize("statement,source", [
+    ("The model outperformed humans.", "The model outperformed humans only on easy items."),
+    ("The effect appeared in adults.", "The effect appeared only at high doses in adults."),
+    ("The drug lowered pressure.", "The drug lowered pressure only at night."),
+])
+def test_only_on_restriction_cannot_be_dropped(statement, source):
+    assert not supported(statement, [source])
+
+
+@pytest.mark.parametrize("statement,source", [
+    ("The model outperformed humans only on easy items.",
+     "The model outperformed humans only on easy items."),
+])
+def test_only_on_restriction_kept_is_fine(statement, source):
+    assert supported(statement, [source]) is True
