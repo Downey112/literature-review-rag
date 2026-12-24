@@ -1247,3 +1247,16 @@ def test_multi_label_citation_cannot_hide_a_contradicting_paper():
         "The drug did not reduce pain [E2].",
     ]:
         assert verify_answer(honest, labels, 3)[0] != NO_ANSWER, honest
+
+
+def test_swapped_roles_with_regular_ed_verbs_are_rejected():
+    # "predicted"/"affected"/"inhibited" are -ed forms of the stem, which the
+    # role-swap check used to miss.
+    assert not supported("Anxiety predicted later depression.",
+                         ["Depression predicted later anxiety."])
+    assert not supported("Stress inhibited growth hormone.",
+                         ["Growth hormone inhibited stress."])
+    assert not supported("Noise affected sleep quality.",
+                         ["Sleep quality affected noise."])
+    assert supported("Anxiety predicted later depression.",
+                     ["Anxiety predicted later depression in adolescents."])
