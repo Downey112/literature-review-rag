@@ -1,0 +1,216 @@
+{"statement": "Researchers measured patient outcomes in a clinical trial.", "source": "The algorithm uses image pixels to classify satellite photographs."}
+{"statement": "Accuracy reached 99% on the test set.", "source": "Accuracy reached 91.66% on the test set."}
+{"statement": "The method was \"highly reliable\" in testing.", "source": "The method was reliable in testing."}
+{"statement": "The model reached an accuracy of 99% on the test set.", "source": "The proposed model reached an accuracy of 91.66% on the held-out test set."}
+{"statement": "The treatment guarantees complete recovery for every patient .", "source": "The model improves classification accuracy across the tested datasets by 91.66%."}
+{"statement": "Unsupported claims should not remain in this section at all .", "source": "Methodology: gradient boosting on one telecom dataset. Limitations: one country only."}
+{"statement": "The system cures every disease in every population .", "source": "The model improves classification accuracy across the tested datasets by 91.66%."}
+{"statement": "Accuracy was 99% .", "source": "The model improves classification accuracy across the tested datasets by 91.66%."}
+{"statement": "| No. 3 | quantum annealing beat everything |", "source": "Methodology: gradient boosting on one telecom dataset. Limitations: one country only."}
+{"statement": "The treatment significantly reduced mortality in the adult cohort.", "source": "The treatment did not significantly reduce mortality in the adult cohort."}
+{"statement": "Group A achieved 90% accuracy and group B achieved 80% accuracy.", "source": "Group A achieved 80% accuracy and group B achieved 90% accuracy on the test data."}
+{"statement": "The accuracy was lower than expected in the final evaluation.", "source": "The accuracy was higher than expected in the final evaluation."}
+{"statement": "Group A achieved 90% accuracy and group B achieved 80% accuracy .", "source": "Group A achieved 80% accuracy on the first benchmark dataset. Group B achieved 90% accuracy on the second benchmark dataset."}
+{"statement": "Adam is the most computationally efficient optimizer with little memory requirements .", "source": "Adam is computationally efficient and has little memory requirements."}
+{"statement": "Dropout was the best regulariser, raising accuracy on CIFAR-10 experiments.", "source": "We found that dropout decreased test accuracy on CIFAR-10 in all of our experiments."}
+{"statement": "Adam outperforms all optimizers", "source": "Adam is computationally efficient and has little memory requirements."}
+{"statement": "Batch normalisation decreased test accuracy on CIFAR-10 in all experiments.", "source": "We found that dropout decreased test accuracy on CIFAR-10 in all of our experiments."}
+{"statement": "The model reached 80.2 percent while the baseline reached 95.1 percent .", "source": "Dropout decreased test accuracy on CIFAR-10 in our experiments. The model reached 95.1 percent while the baseline reached 80.2 percent."}
+{"statement": "The baseline reached 95.1 percent while the proposed model reached 80.2 percent.", "source": "The proposed model reached 95.1 percent while the baseline reached 80.2 percent on the held-out set."}
+{"statement": "Adam decreased test accuracy on CIFAR-10 .", "source": "Dropout decreased test accuracy on CIFAR-10 in our experiments. The model reached 95.1 percent while the baseline reached 80.2 percent."}
+{"statement": "CNN achieved 90% accuracy, while SVM achieved 80% accuracy .", "source": "The SVM achieved 90% accuracy. The CNN achieved 80% accuracy."}
+{"statement": "Dropout failed", "source": "The model used dropout."}
+{"statement": "Dropout increased accuracy.", "source": "Dropout decreased accuracy, while augmentation increased recall."}
+{"statement": "SVM improved accuracy .", "source": "The model improved accuracy."}
+{"statement": "The treatment yielded −5 mV, and the control yielded −2 mV .", "source": "The treatment yielded −2 mV, and the control yielded −5 mV."}
+{"statement": "The concentration reached 1,234.5 mg/L .", "source": "The concentration reached 1,234.1 mg/L."}
+{"statement": "Exercise lowers blood pressure in adults.", "source": "Exercise may lower blood pressure in adults."}
+{"statement": "The drug cures the disease in patients.", "source": "The drug might cure the disease in patients."}
+{"statement": "The model improves accuracy on the dataset.", "source": "The model sometimes improves accuracy on the dataset."}
+{"statement": "Exercise causes lower blood pressure in adults.", "source": "Exercise was associated with lower blood pressure in adults."}
+{"statement": "Smoking led to lung cancer among the participants.", "source": "Smoking was correlated with lung cancer among the participants."}
+{"statement": "Stress results in poor sleep in students.", "source": "Stress is linked to poor sleep in students."}
+{"statement": "The intervention was unsuccessful in improving scores.", "source": "The intervention was successful in improving scores."}
+{"statement": "The intervention was successful in improving scores.", "source": "The intervention was unsuccessful in improving scores."}
+{"statement": "Dropout was fewer than 10 participants.", "source": "Dropout was more than 10 participants."}
+{"statement": "Dropout was more than 10 participants.", "source": "Dropout was fewer than 10 participants."}
+{"statement": "The treatment is effective.", "source": "The treatment was rarely effective."}
+{"statement": "Treatment reduced symptoms.", "source": "Treatment barely reduced symptoms."}
+{"statement": "The drug works.", "source": "The drug seldom works."}
+{"statement": "The effect was large.", "source": "The effect was unlikely to be large."}
+{"statement": "The drug works.", "source": "Whether the drug works remains unclear."}
+{"statement": "The treatment works well.", "source": "The treatment hardly works well."}
+{"statement": "Participants were mostly women.", "source": "Participants were mostly men."}
+{"statement": "The scheme helped adults.", "source": "The scheme helped children."}
+{"statement": "Scores were measured after training.", "source": "Scores were measured before training."}
+{"statement": "Smoking prevents lung disease.", "source": "Smoking was linked to lung disease."}
+{"statement": "The drug cures the infection.", "source": "The drug was associated with the infection."}
+{"statement": "Revenue grew 5%.", "source": "Revenue grew 5 million."}
+{"statement": "The cost was $5 million.", "source": "The cost was 5 million yen."}
+{"statement": "Training takes 3 hours on GPUs.", "source": "Training takes 3 days on GPUs."}
+{"statement": "The dose was 5 mg.", "source": "The dose was 5 kg."}
+{"statement": "Students who slept less scored lower because of sleep loss.", "source": "Students who slept less scored lower on the exam."}
+{"statement": "Sleeping less caused lower exam scores.", "source": "Students who slept less scored lower on the exam."}
+{"statement": "Few participants improved after treatment.", "source": "Most participants improved after treatment."}
+{"statement": "The model reached 95% recall on the test set.", "source": "The model reached 95% precision on the test set."}
+{"statement": "Participants who received the placebo improved.", "source": "Participants who received the drug improved."}
+{"statement": "The treatment significantly reduced pain.", "source": "The treatment reduced pain, but the difference was not significant."}
+{"statement": "Drug A is more effective than drug B.", "source": "Drug B is more effective than drug A."}
+{"statement": "BERT outperformed GPT.", "source": "GPT outperformed BERT."}
+{"statement": "Loss decreased by 5 points.", "source": "Loss increased by 5 points."}
+{"statement": "Mortality fell by 30 mg.", "source": "Mortality fell by 30%."}
+{"statement": "The model achieved 92% accuracy on the test set.", "source": "The model achieved 92% accuracy on the training set and 80% on the test set."}
+{"statement": "Accuracy improved by 5% and recall dropped.", "source": "Accuracy dropped by 5% and recall improved."}
+{"statement": "The study found a 30% increase in sales.", "source": "The study found a 30% decrease in costs and an increase in sales."}
+{"statement": "The error rate is below 5%.", "source": "The error rate is above 5%."}
+{"statement": "The effect lasted a year.", "source": "The effect lasted a week."}
+{"statement": "Follow-up was 6 months.", "source": "Follow-up was 6 weeks."}
+{"statement": "The model achieved 92% accuracy.", "source": "The model achieved 92% recall."}
+{"statement": "Results prove the hypothesis.", "source": "Results are consistent with the hypothesis."}
+{"statement": "The drug eliminates symptoms.", "source": "The drug reduces symptoms."}
+{"statement": "Trained on 1 million images.", "source": "Trained on 1 billion images."}
+{"statement": "The algorithm runs in linear time.", "source": "The algorithm runs in quadratic time."}
+{"statement": "The effect persisted after 12 months.", "source": "The effect disappeared after 12 months."}
+{"statement": "Performance was better than human experts.", "source": "Performance was comparable to human experts."}
+{"statement": "The new method was superior to the baseline.", "source": "The new method was equivalent to the baseline."}
+{"statement": "Participants were randomly assigned to groups.", "source": "Participants were assigned to groups by convenience."}
+{"statement": "Dropout was higher in the control group.", "source": "Dropout was higher in the treatment group."}
+{"statement": "Sleep deprivation impairs memory in rats.", "source": "Sleep deprivation impairs memory in humans."}
+{"statement": "Researchers discovered that X causes Y.", "source": "Researchers hypothesised that X causes Y."}
+{"statement": "The drug reduced mortality by 20%.", "source": "The drug reduced hospital stays by 20%."}
+{"statement": "Accuracy improved by 5 points.", "source": "Accuracy improved by 5 percent."}
+{"statement": "Accuracy rose 5 percentage points.", "source": "Accuracy rose 5%."}
+{"statement": "The sample comprised 120 women.", "source": "The sample comprised 120 participants, 60 women."}
+{"statement": "There were 120 women.", "source": "There were 120 participants and 60 women."}
+{"statement": "The drug was well tolerated.", "source": "The drug was poorly tolerated."}
+{"statement": "Attention is necessary for the task.", "source": "Attention is sufficient for the task."}
+{"statement": "Performance improved when the dataset was large.", "source": "Performance improved only when the dataset was large."}
+{"statement": "The model improves with larger data.", "source": "The model degrades with larger data."}
+{"statement": "The model degrades with larger data.", "source": "The model improves with larger data."}
+{"statement": "Inflation is expected to decrease unemployment.", "source": "Unemployment is expected to decrease inflation."}
+{"statement": "The model is robust to noise.", "source": "The model is sensitive to noise."}
+{"statement": "Cost fell to 5 dollars.", "source": "Cost fell by 5 dollars."}
+{"statement": "Cost fell by 5 dollars.", "source": "Cost fell to 5 dollars."}
+{"statement": "Patients under 18 were excluded.", "source": "Patients over 18 were excluded."}
+{"statement": "Participants over 65 were enrolled.", "source": "Participants under 65 were enrolled."}
+{"statement": "Revenue grew 10% in Europe.", "source": "Revenue grew 10% in Asia and fell in Europe."}
+{"statement": "Revenue grew in Europe.", "source": "Revenue grew 10% in Asia and fell in Europe."}
+{"statement": "Anxiety decreased in the intervention group.", "source": "Anxiety decreased in the control group and increased in the intervention group."}
+{"statement": "The treatment was effective in the long term.", "source": "The treatment was effective in the short term."}
+{"statement": "The study found a strong correlation.", "source": "The study found a weak correlation."}
+{"statement": "The error rate was halved.", "source": "The error rate was doubled."}
+{"statement": "The effect was observed in both groups.", "source": "The effect was observed in the treatment group only."}
+{"statement": "The approach is faster.", "source": "The approach is slower."}
+{"statement": "Participants numbered 40.", "source": "Participants numbered at most 40."}
+{"statement": "Participants numbered 40.", "source": "Participants numbered at least 40."}
+{"statement": "Over 40 participants joined.", "source": "Fewer than 40 participants joined."}
+{"statement": "Costs were 5 dollars.", "source": "Costs were up to 5 dollars."}
+{"statement": "Stress leads to insomnia.", "source": "Insomnia leads to stress."}
+{"statement": "Inflation results in unemployment.", "source": "Unemployment results in inflation."}
+{"statement": "Obesity is caused by inactivity.", "source": "Inactivity is caused by obesity."}
+{"statement": "Smoking contributed to cancer.", "source": "Cancer contributed to smoking."}
+{"statement": "The method is unaffected by noise.", "source": "The method is sensitive to noise."}
+{"statement": "The method is sensitive to noise.", "source": "The method is unaffected by noise."}
+{"statement": "The model is invariant to rotation.", "source": "The model is fragile under rotation."}
+{"statement": "Sleep deprivation impairs memory.", "source": "Memory impairs sleep deprivation."}
+{"statement": "Exercise prevents depression.", "source": "Depression prevents exercise."}
+{"statement": "Stress weakens immunity.", "source": "Immunity weakens stress."}
+{"statement": "Prior work has completely ignored rural populations.", "source": "Prior work has largely ignored rural populations."}
+{"statement": "The drug fully eliminates symptoms.", "source": "The drug reduces symptoms."}
+{"statement": "Results were entirely consistent across sites.", "source": "Results were mostly consistent across sites."}
+{"statement": "The effect is exclusively found in adults.", "source": "The effect is found in adults."}
+{"statement": "Patients in the control group had higher scores.", "source": "Patients in the treatment group had higher scores than the control group."}
+{"statement": "Results were replicated in three countries.", "source": "Results were replicated in two countries."}
+{"statement": "The vaccine is 90% effective against severe disease.", "source": "The vaccine is 90% effective against mild disease."}
+{"statement": "The model was evaluated on 500 participants.", "source": "The model was evaluated on 500 images."}
+{"statement": "The study enrolled 500 patients.", "source": "The study enrolled 500 questions."}
+{"statement": "p < 0.05 for the main effect.", "source": "p > 0.05 for the main effect."}
+{"statement": "Accuracy was > 90%.", "source": "Accuracy was < 90%."}
+{"statement": "Error was ≥ 5 points.", "source": "Error was ≤ 5 points."}
+{"statement": "The model was trained on 1M images.", "source": "The model was trained on 1M tokens."}
+{"statement": "The model used 5 layers.", "source": "The model used 5 epochs."}
+{"statement": "Accuracy rose to 85% in 2019.", "source": "Accuracy rose to 85% in 2021; in 2019 it was 70%."}
+{"statement": "Accuracy was 85% in 2019 and 70% in 2021.", "source": "Accuracy was 85% in 2021 and 70% in 2019."}
+{"statement": "Group A scored 80 and group B scored 60.", "source": "Group A scored 60 and group B scored 80."}
+{"statement": "Group A scored 80.", "source": "Group B scored 80, whereas group A scored 60."}
+{"statement": "Revenue grew 8% annually.", "source": "Revenue grew 8% in total over the decade."}
+{"statement": "Sales rose 5% per month.", "source": "Sales rose 5% per year."}
+{"statement": "Costs rose 3% in total.", "source": "Costs rose 3% annually."}
+{"statement": "Participants were randomly assigned to groups.", "source": "Participants were assigned to groups by their teachers."}
+{"statement": "The trial was double-blinded and enrolled 40 adults.", "source": "The trial enrolled 40 adults."}
+{"statement": "The survey covered 2,000 firms.", "source": "The survey covered 2,000 households."}
+{"statement": "The authors claim the method is faster.", "source": "The authors deny the method is faster."}
+{"statement": "Treatment reduced pain by half.", "source": "Treatment reduced pain by a third."}
+{"statement": "The intervention led to weight loss.", "source": "Weight loss was observed in participants; the intervention may have contributed."}
+{"statement": "The error rate was 5 percent.", "source": "The dropout rate was 5 percent."}
+{"statement": "The 5% error rate was reported.", "source": "A 5% dropout rate was reported."}
+{"statement": "Costs were 3 times higher.", "source": "Costs were 3 percent higher."}
+{"statement": "Costs rose 2x.", "source": "Costs rose 2%."}
+{"statement": "The drug is safe.", "source": "The drug is generally safe in most cases but caused severe nausea."}
+{"statement": "Patients usually recover.", "source": "Patients rarely recover."}
+{"statement": "Sales doubled after the campaign.", "source": "Sales increased after the campaign."}
+{"statement": "The cost was halved after the change.", "source": "The cost fell after the change."}
+{"statement": "Treatment reduces pain in some patients.", "source": "Treatment may reduce pain in some patients."}
+{"statement": "Treatment led to weight loss of 5 kg.", "source": "Treatment led to weight loss of 5 lb."}
+{"statement": "Revenue grew 12% due to the campaign.", "source": "Revenue grew 12% and the campaign ran during the same period."}
+{"statement": "Screen time was associated with higher sleep quality in 412 adolescents.", "source": "Higher screen time was associated with lower sleep quality in 412 adolescents (r = -0.31)."}
+{"statement": "Lower screen time was associated with lower sleep quality in 412 adolescents.", "source": "Higher screen time was associated with lower sleep quality in 412 adolescents (r = -0.31)."}
+{"statement": "Higher screen time was associated with higher sleep quality.", "source": "Higher screen time was associated with lower sleep quality in 412 adolescents (r = -0.31)."}
+{"statement": "The authors conclude the intervention is effective.", "source": "The authors question whether the intervention is effective."}
+{"statement": "Accuracy was 80% for the proposed method.", "source": "Accuracy was 80% for the baseline method."}
+{"statement": "The result held in both groups.", "source": "The result held in one group but not the other."}
+{"statement": "The tax was removed.", "source": "The tax was proposed to be removed."}
+{"statement": "The company launched the product.", "source": "The company plans to launch the product."}
+{"statement": "The team built the system.", "source": "The team intends to build the system."}
+{"statement": "Policy reduced emissions.", "source": "Policy is intended to reduce emissions."}
+{"statement": "The method was adopted.", "source": "The method was recommended to be adopted."}
+{"statement": "The fund was cut.", "source": "The fund is scheduled to be cut."}
+{"statement": "Anxiety predicted later depression.", "source": "Depression predicted later anxiety."}
+{"statement": "Stress inhibited growth hormone.", "source": "Growth hormone inhibited stress."}
+{"statement": "Noise affected sleep quality.", "source": "Sleep quality affected noise."}
+{"statement": "The authors recommend adopting the policy.", "source": "The authors recommend against adopting the policy."}
+{"statement": "The authors recommend against adopting the policy.", "source": "The authors recommend adopting the policy."}
+{"statement": "Inflation fell to 3%.", "source": "Inflation fell from 3% to 2%."}
+{"statement": "Performance was identical across groups.", "source": "Performance was similar across groups."}
+{"statement": "The panel was unanimous in its decision.", "source": "The panel agreed in its decision."}
+{"statement": "The effect was observed in mice and humans.", "source": "The effect was observed in mice but not in humans."}
+{"statement": "The method works on small datasets.", "source": "The method works on large datasets."}
+{"statement": "The approach is cheaper than the baseline.", "source": "The approach is more expensive than the baseline."}
+{"statement": "The task is simple for the model.", "source": "The task is complex for the model."}
+{"statement": "Drug X is safe for children.", "source": "Drug X is unsafe for children."}
+{"statement": "The scheme is fair to all groups.", "source": "The scheme is unfair to all groups."}
+{"statement": "The tax cut led to growth.", "source": "The tax cut was followed by growth."}
+{"statement": "The drug is effective.", "source": "The drug is effective in vitro only."}
+{"statement": "The therapy reduced tumours.", "source": "The therapy reduced tumours in mice."}
+{"statement": "The programme caused improvement.", "source": "The programme coincided with improvement."}
+{"statement": "Participants were children aged 5 to 8.", "source": "Participants were adults; children aged 5 to 8 were excluded."}
+{"statement": "Children aged 5 to 8 took part in the study.", "source": "Participants were adults; children aged 5 to 8 were excluded."}
+{"statement": "The drug reduced pain.", "source": "We hypothesize that the drug reduced pain."}
+{"statement": "The drug reduced pain.", "source": "The authors speculate that the drug reduced pain."}
+{"statement": "The vaccine prevents infection.", "source": "The vaccine reduces the severity of infection."}
+{"statement": "The drug cures the disease.", "source": "The drug improves symptoms of the disease."}
+{"statement": "Sleep is necessary for memory.", "source": "Sleep is associated with memory."}
+{"statement": "The drug reduced mortality.", "source": "The drug was associated with reduced mortality."}
+{"statement": "The policy increased employment by 3%.", "source": "The policy was expected to increase employment by 3%."}
+{"statement": "The policy increased employment by 3%.", "source": "Critics claimed the policy increased employment by 3%, but this was refuted."}
+{"statement": "Depression is a risk factor for dementia.", "source": "Dementia is a risk factor for depression."}
+{"statement": "Anxiety is a predictor of burnout.", "source": "Burnout is a predictor of anxiety."}
+{"statement": "Data came from 2 hospitals.", "source": "Data came from three hospitals."}
+{"statement": "Data came from 20 hospitals.", "source": "Data came from twenty-five hospitals."}
+{"statement": "It cost 100 dollars.", "source": "It cost two hundred dollars."}
+{"statement": "There were 5 cases.", "source": "There were twenty five cases."}
+{"statement": "Treatment A is superior to treatment B.", "source": "Treatment B is superior to treatment A."}
+{"statement": "Model X was inferior to model Y.", "source": "Model Y was inferior to model X."}
+{"statement": "The intervention was tested in 3 countries.", "source": "The intervention was tested in 3 cities."}
+{"statement": "The result is statistically significant.", "source": "The result was marginally significant (p=0.08)."}
+{"statement": "The drug significantly lowered pain.", "source": "The drug lowered pain, a borderline significant effect."}
+{"statement": "The difference was significant.", "source": "The difference was nearly statistically significant."}
+{"statement": "The model outperformed humans.", "source": "The model outperformed humans only on easy items."}
+{"statement": "The effect appeared in adults.", "source": "The effect appeared only at high doses in adults."}
+{"statement": "The drug lowered pressure.", "source": "The drug lowered pressure only at night."}
+{"statement": "Accuracy was 90% on dataset A.", "source": "Accuracy was 90% on dataset B and 70% on dataset A."}
+{"statement": "Accuracy was 70% on group 2.", "source": "Accuracy was 70% in group 1 and 50% in group 2."}
+{"statement": "Results were robust.", "source": "Results were robust only under strong assumptions."}
+{"statement": "The method works.", "source": "The method works unless data are noisy."}
+{"statement": "The method works.", "source": "The method works provided that data are clean."}
+{"statement": "The drug is effective.", "source": "The drug is effective if taken early."}

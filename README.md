@@ -1,11 +1,14 @@
 # Literature Review Matrix + RAG Chatbot
 
+[![Tests](https://github.com/Downey112/literature-review-rag/actions/workflows/tests.yml/badge.svg)](https://github.com/Downey112/literature-review-rag/actions/workflows/tests.yml)
+
 A portfolio project: turn a folder of academic papers (PDF/TXT) into a
 structured **literature review matrix** and a **retrieval-augmented chatbot**
 that answers questions about those papers with source citations.
 
-Built with Streamlit, LangChain, FAISS, sentence-transformers
-(all-MiniLM-L6-v2 embeddings), and any OpenAI-compatible LLM
+Built with Streamlit, LangChain, FAISS, two small models on onnxruntime
+(all-MiniLM-L6-v2 to find passages, DeBERTa-v3 to check statements), and any
+OpenAI-compatible LLM
 (default: ILMU `ilmu-glm-5.3`).
 
 ## Features
@@ -34,20 +37,28 @@ Built with Streamlit, LangChain, FAISS, sentence-transformers
   live in `apa.py` and are tested in `test_apa.py`.
 - **No unproven statements** — the LLM must back every Methodology,
   Results, Limitations and Research Gap statement with a word-for-word
-  quote from the PDF. Code, not another LLM, then checks it (`grounding.py`,
-  tested in `test_grounding.py`): the quote must really be in the PDF (the
-  page cited is the page where it was found), and the statement must keep
-  the quote's numbers in order, its "not"/"no", and most of its words.
-  Anything that fails is deleted, and the matrix says how many were
-  removed. Limitations and Research Gap hold only what the authors state
-  ("Not stated by the authors." otherwise); the app no longer adds its own
-  reading. The quotes show under each field in "Read a paper's details"
-  and on an "Evidence" sheet in the Excel download. Title, authors, year,
-  journal, volume, pages and DOI are kept only if they are printed in the
-  paper's header. A "Check these results" box still flags very high scores
-  (98% and above) and results with no numbers (`checks.py`).
-  This removes made-up content; it can't prove a paper itself is right,
-  and a sentence the check can't match is dropped even if it was true.
+  quote, and code finds that quote in the PDF (the page cited is the page
+  where it was found). Then the statement itself is checked, twice, by
+  something other than the AI that wrote it: a small language model inside
+  the app decides whether it follows from the quote (`entail.py`), and rules
+  veto changed numbers, lost caution ("may" turned into "does") and invented
+  causes (`grounding.py`). If the summary can't be confirmed but the quote is
+  really there, the cell shows the paper's own sentence in “quotation marks”
+  instead (`source_text.py`). The rest is deleted, and the matrix says
+  how many were removed. Limitations and Research Gap hold only what the
+  authors state ("Not stated by the authors." otherwise). The quotes show
+  under each field in "Read a paper's details" and on an "Evidence" sheet in
+  the Excel download. Title, authors, year, journal, volume, pages and DOI
+  are kept only if they are printed in the paper's header. A "Check these
+  results" box still flags very high scores (98% and above) and results with
+  no numbers (`checks.py`).
+- **Measured, not just promised** — on 30 papers it had never seen, the
+  checker stopped 86-89% of false test statements and kept 90-93% of true
+  ones, against 71-73% and 72-77% for the rules-only version before it. On
+  three full papers it showed 35 of the AI's 36 findings (10 of them as the
+  paper's own sentence); the old one showed 17. The
+  test set, the method and the limits are in
+  [benchmark/](benchmark/README.md), and every change must pass it.
 - **Continue from a saved matrix** — upload a CSV or Excel matrix downloaded
   from the app earlier and your edited rows come back (duplicates skipped,
   up to 30 rows). The PDFs are not stored, so the chat and comparisons answer
@@ -227,6 +238,11 @@ pretend AI: it uploads small PDFs, asks questions and uses up the allowance.
 ├── vectorstore/              # FAISS index from build_matrix.py (optional)
 ├── build_matrix.py           # extraction + CSV + vector store pipeline
 ├── grounding.py              # checks every statement against the PDF text
+├── entail.py                 # the small model that helps with that check
+├── source_text.py            # finds a quote and the whole sentence around it
+├── embed.py                  # the small model that finds passages
+├── onnx_models.py            # downloads and opens both
+├── benchmark/                # how good the check is, and the test set
 ├── budget.py                 # daily spending limit shared by all visitors
 ├── streamlit_app.py          # the website (matrix + chatbot)
 └── requirements.txt

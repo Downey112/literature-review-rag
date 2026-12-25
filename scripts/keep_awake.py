@@ -22,11 +22,12 @@ READY_TEXT = "Ask the papers"
 WAKE_BUTTON = re.compile(r"get this app back up", re.IGNORECASE)
 BOOT_WAIT_S = 300   # a cold start after sleep can take a few minutes
 STAY_S = 20         # keep the session open so it counts as a visit
+ERROR_BOX = '[data-testid="stException"]'  # Streamlit's red box for a crash
 
 
 def short_text(locator) -> str:
     try:
-        return locator.inner_text(timeout=3_000)[:500]
+        return locator.inner_text(timeout=3_000)[:900]
     except PlaywrightError as exc:
         return f"<could not read text: {exc}>"
 
@@ -36,12 +37,20 @@ def app_frames(page):
 
 
 def report_page_text(page) -> None:
-    print(f"Page text (first 500 chars): {short_text(page.locator('body'))}")
+    print(f"Page text (first 900 chars): {short_text(page.locator('body'))}")
     frames = app_frames(page)
     if frames:
-        print(f"App frame text (first 500 chars): {short_text(frames[0].locator('body'))}")
+        print(f"App frame text (first 900 chars): {short_text(frames[0].locator('body'))}")
     else:
         print("App frame text: <no app frame found>")
+
+
+def report_errors(frame) -> None:
+    """Log what a visitor sees, and fail if the app shows a crash."""
+    print(f"App text: {' '.join(short_text(frame.locator('body')).split())}")
+    crashes = frame.locator(ERROR_BOX)
+    if crashes.count():
+        raise RuntimeError(f"The app shows an error: {short_text(crashes.first)}")
 
 
 def click_wake_button(page) -> bool:
@@ -78,6 +87,7 @@ def visit_once(browser) -> None:
                     if READY_TEXT in frame.locator("body").inner_text(timeout=1_000):
                         print(f"App loaded ({READY_TEXT!r} visible); staying {STAY_S} s.")
                         time.sleep(STAY_S)
+                        report_errors(frame)
                         return
                 except PlaywrightError:
                     pass

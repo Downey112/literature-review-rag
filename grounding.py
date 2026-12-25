@@ -14,6 +14,9 @@ import unicodedata
 
 from rapidfuzz import fuzz
 
+from entail import bare_statement
+from source_text import own_words, page_around, sentence_around
+
 SUMMARY_FIELDS = ("Methodology", "Results", "Limitations", "Research Gap")
 NOT_STATED = "Not stated by the authors."
 NOT_FOUND = "unknown (not found in the paper)"
@@ -230,6 +233,9 @@ def _direction_bound_ok(statement: str, source: str) -> bool:
 
 
 _OPPOSITE_SETS = (
+    # not opposites, but never the same: "coping mediates" is not "coping moderates"
+    ({"mediate", "mediates", "mediated", "mediating", "mediator", "mediation"},
+     {"moderate", "moderates", "moderated", "moderating", "moderator", "moderation"}),
     ({"man", "men", "male", "males", "boy", "boys"},
      {"woman", "women", "female", "females", "girl", "girls"}),
     ({"adult", "adults"},
@@ -418,7 +424,7 @@ _STRONG = {
     "significantly", "sole", "state-of-the-art", "superior", "inferior",
     "unique", "worst", "outperform", "outperforms", "outperformed",
     # certainty verbs: "reduces" or "is consistent with" is not "proves"/"eliminates"
-    "prove", "proves", "proved", "proven", "eliminate", "eliminates",
+    "prove", "proves", "proved", "proven", "proving", "eliminate", "eliminates",
     "eliminated", "guarantee", "guarantees", "guaranteed",
     "prevents", "prevented", "cures", "cured",
     # absolute intensifiers: "largely ignored" is not "completely ignored"
@@ -428,6 +434,11 @@ _STRONG = {
     "identical", "identically", "unanimous", "unanimously", "flawless",
     "flawlessly",
 }
+
+
+_NOT_FULLY = re.compile(
+    r"\b(?:not|cannot|can't|never)(?: \w+){0,2} (completely|entirely|totally|fully|wholly|perfectly)\b"
+)
 
 
 _DESIGN_STEMS = ("random", "blind")
@@ -472,9 +483,13 @@ def _strong_ok(statement: str, source_text: str) -> bool:
     if not _significance_ok(statement, source_text):
         return False
     strong = set(_WORD.findall(normalise(statement))) & _STRONG
+    source_words = set(_WORD.findall(normalise(source_text)))
+    if "initial" in source_words:
+        strong.discard("first")  # an initial step is a first step
+    # "could not be fully compared" claims less, not more
+    strong -= set(_NOT_FULLY.findall(normalise(statement)))
     if not strong:
         return True
-    source_words = set(_WORD.findall(normalise(source_text)))
     # "significant" may stand for the paper's "significance"
     if not all(
         w in source_words or (len(w) >= 8 and any(o.startswith(w[:8]) for o in source_words))
@@ -496,8 +511,9 @@ def _strong_ok(statement: str, source_text: str) -> bool:
 
 
 _HEDGES = {
-    "may", "might", "could", "possibly", "potentially", "perhaps", "probably",
-    "likely", "suggest", "suggests", "suggested", "appear", "appears",
+    "may", "might", "could", "can", "possible", "possibility", "potential",
+    "possibly", "potentially", "perhaps", "probably",
+    "likely", "suggest", "suggests", "suggested", "suggesting", "appear", "appears",
     "appeared", "seem", "seems", "seemed", "sometimes", "some", "often",
     "partly", "partially", "tend", "tends",
     "hypothesize", "hypothesizes", "hypothesized", "hypothesise", "hypothesises",
@@ -548,17 +564,46 @@ _EFFECT_VERBS = {
 }
 
 
+# The same caution in other words: "is recommended" and "should", "aimed to test"
+# and "the goal was to test".
+_SAME_CAUTION = (
+    ({"recommended"}, ("recommend", "should", "must", "ought", "need", "advis")),
+    ({"aims", "aimed", "intend", "intends", "intended", "plans", "planned"},
+     ("aim", "goal", "objective", "purpose", "sought", "seek", "intend", "plan")),
+    ({"suggest", "suggests", "suggested", "suggesting", "proposed", "proposes",
+      "hypothesized", "hypothesised", "speculated", "claimed", "claims"},
+     ("suggest", "propos", "hypothes", "speculat", "claim", "argu", "believ")),
+    ({"can"}, ("able", "abilit", "capab", "enabl", "allow")),
+)
+# "It is unclear" is not a "maybe": it may become "nobody knows".
+_UNKNOWN = {"unclear", "uncertain"}
+_UNKNOWN_KEPT = re.compile(
+    r"\b(?:un(?:known|clear|certain|resolved|explored|settled)|inconclusive|debat\w+|"
+    r"nobody|no one|open question|poorly understood|little (?:is|was) known)\b"
+)
+# "Given X, Y" is the paper giving X as the reason for Y.
+_REASON = re.compile(
+    r"\b(?:given|on account of|thanks to|(?:limited|driven|explained) by)\b"
+)
+
+
 def _certainty_ok(statement: str, source_sentence: str) -> bool:
     """A hedged source ('may reduce') must not become a plain fact
     ('reduces'), and a correlational one ('associated with') must not
     become causal ('causes')."""
     st = set(_WORD.findall(normalise(statement)))
-    src = set(_WORD.findall(normalise(source_sentence)))
-    if src & _HEDGES and not st & _HEDGES:
+    # "It is not possible" is as firm as "cannot".
+    src = set(_WORD.findall(re.sub(r"\bnot (?:be )?possible\b", " ", normalise(source_sentence))))
+    if has_negation(statement) or _UNKNOWN_KEPT.search(normalise(statement)):
+        src -= _UNKNOWN
+    stems = tuple(s for words, same in _SAME_CAUTION if src & words for s in same)
+    reworded = bool(stems) and any(word.startswith(stems) for word in st - src)
+    if src & _HEDGES and not st & _HEDGES and not reworded:
         return False
     # "may reduce pain in some patients" must not become "reduces pain in
     # some patients": "some" is not a substitute for "may".
-    if src & (_HEDGES - _QUANTITY_HEDGES) and not st & (_HEDGES - _QUANTITY_HEDGES):
+    sure = _HEDGES - _QUANTITY_HEDGES
+    if src & sure and not st & sure and not reworded:
         return False
     if st & _CAUSAL and not src & _CAUSAL and src & _CORRELATIONAL:
         return False
@@ -570,7 +615,8 @@ def _certainty_ok(statement: str, source_sentence: str) -> bool:
     # Unambiguous causal words must be the paper's own, even when the
     # source is not explicitly correlational ("scored lower" is not
     # "scored lower because of ...").
-    if st & _EXPLICIT_CAUSAL and not src & _CAUSAL:
+    if (st & _EXPLICIT_CAUSAL and not src & _CAUSAL
+            and not _REASON.search(normalise(source_sentence))):
         return False
     return True
 
@@ -600,6 +646,28 @@ _SCOPE = re.compile(
 )
 
 
+# What should be done is not what was done: "should improve" is not "improved",
+# and "further studies are warranted to replicate" is not "replicated".
+_ADVICE = re.compile(
+    r"\b(?:should|must|ought to|needs? to|needs? for|needed|warranted|required|calls? for|"
+    r"(?:is|are|it is) (?:an? )?(?:urgent |necessary |important |critical |essential |crucial )+"
+    r"(?:to|need))\b"
+)
+_ADVICE_KEPT = re.compile(
+    r"\b(?:should|must|ought|need\w*|warrant\w*|requir\w*|call\w* for|recommend\w*|advis\w*|"
+    r"suggest\w*|urg\w+|necess\w+|importance|"
+    r"(?:important|critical|essential|crucial) (?:to|that|for)|"
+    r"plan\w*|propos\w*|remain\w*|would|could|may|might|aims?|to be)\b"
+)
+
+
+def _advice_ok(statement: str, source_sentence: str) -> bool:
+    return bool(
+        not _ADVICE.search(normalise(source_sentence))
+        or _ADVICE_KEPT.search(normalise(statement))
+    )
+
+
 def _scope_ok(statement: str, source_sentence: str) -> bool:
     """'effective in vitro' or 'in mice' must keep its setting: dropping it
     turns a lab or animal result into a general claim."""
@@ -625,7 +693,11 @@ def _period_tags(text: str) -> set[str]:
 def _period_ok(statement: str, source_text: str) -> bool:
     """'8% annually' must not ride on '8% in total': a rate period (or
     'in total') in the statement has to be in the source too."""
-    return _period_tags(statement) <= _period_tags(source_text)
+    given = _period_tags(source_text)
+    if re.search(r"\btotal\b", normalise(source_text)):
+        given.add("total")  # "a total of 40" is "40 in total"
+    missing = _period_tags(statement) - given
+    return not missing or (missing == {"total"} and not given)
 
 
 def _makes_claim(text: str) -> bool:
@@ -920,6 +992,15 @@ def _elided_clause_ok(statement: str, source_text: str) -> bool:
     return True
 
 
+# Verbs that say what the researchers did, not what a number is about: "54 papers
+# were analysed" and "we analysed 54 papers" tie the same number to the same thing.
+_RESEARCH_VERBS = {
+    "conduct", "conducted", "perform", "performed", "carried", "collect", "collected",
+    "include", "included", "analyze", "analyzed", "analyse", "analysed", "record",
+    "recorded", "using", "used", "assess", "assessed", "examine", "examined",
+}
+
+
 def _numbers_bound(statement: str, source_text: str) -> bool:
     """False when a word the claim ties to a number is tied to a different
     number (and not to that one) in the source: 'the model reached 80.2'
@@ -927,7 +1008,7 @@ def _numbers_bound(statement: str, source_text: str) -> bool:
     source = _anchors_by_number(source_text)
     for number, anchors in _anchors_by_number(statement).items():
         near = source.get(number, set())
-        for anchor in anchors:
+        for anchor in anchors - _RESEARCH_VERBS:
             if anchor not in near and any(
                 anchor in words for other, words in source.items() if other != number
             ):
@@ -957,6 +1038,10 @@ def _bounds_ok(statement: str, source_text: str) -> bool:
     """'at most 40' must not become '40', 'at least 40' or 'over 40' must
     not become 'under 40': a bound on a number is part of the fact."""
     source = _bound_kinds(source_text)
+    # "from 27% up to 78%" is a range, not a limit.
+    statement = re.sub(
+        r"(\bfrom\b(?:[^.;]|\.(?=\d)){1,80}?)\bup to\b", r"\1to", statement, flags=re.I
+    )
     for number, kinds in _bound_kinds(statement).items():
         have = source.get(number)
         if have and not kinds <= have:
@@ -1286,10 +1371,151 @@ def _pairs_ok(statement: str, source_text: str) -> bool:
     return True
 
 
-def supported(statement: str, sources: list[str], min_overlap: float = 0.6) -> bool:
-    """True only if the sources contain the statement's numbers, quoted
-    phrases and most of its content words."""
-    source_text = " ".join(str(s) for s in sources)
+# How sure the model (entail.py) must be to accept a statement: normally, and
+# when the statement is the source with one word replaced or the same words in
+# another order. Those are either honest rewording or the most convincing kinds
+# of mistake ("job satisfaction" -> "job performance", "teachers did better than
+# students" -> "students did better than teachers"). See benchmark/README.md.
+MODEL_SURE = 0.85
+MODEL_VERY_SURE = 0.985
+MODEL_CONTRADICTS = 0.9
+
+
+def supported(statement: str, sources: list[str], min_overlap: float = 0.6, judge=None) -> bool:
+    """True only if the statement is proven by the sources.
+
+    With a judge (entail.Judge) the model decides whether the statement
+    follows from a sentence of the sources, and the rules that catch what the
+    model misses can still say no to that sentence. Without a judge, all the
+    rules must agree.
+    """
+    if judge is None:
+        return _rules_accept(statement, " ".join(str(s) for s in sources), min_overlap)
+    premises, nearest = _premises(statement, sources)
+    if len(sources) == 1:
+        return _follows(statement, premises, nearest, judge)
+    # Several papers: one of them may prove it alone, unless another one's nearest
+    # sentence says the opposite. Together they must leave no doubt, because a
+    # joined text can hide who found what.
+    alone = [_follows(statement, *_premises(statement, [s]), judge) for s in sources]
+    against = [judge(s, statement)[1] > MODEL_CONTRADICTS for s in nearest]
+    if any(against):
+        return False
+    if any(alone):
+        return True
+    joined = premises[0] if premises else ""
+    return judge(joined, statement)[0] > MODEL_VERY_SURE and not _vetoed(statement, joined)
+
+
+def _follows(statement: str, premises: list[str], nearest: list[str], judge) -> bool:
+    """Does the statement follow from one of the premises? nearest is the sentence
+    it was most likely taken from."""
+    close = [s for s in nearest if _close_copy(statement, s)]
+    if close:
+        premises = close  # only the sentence it came from can justify the change
+    sure = MODEL_VERY_SURE if close else MODEL_SURE
+    for premise in premises:
+        follows, contradicts = judge(premise, statement)
+        if follows > sure:
+            return not _vetoed(statement, premise)
+        # The sentence it is taken from says the opposite: joining that with
+        # another sentence must not hide it.
+        if contradicts > MODEL_CONTRADICTS and premise in nearest:
+            return False
+    return False
+
+
+def _stems(text: str) -> list[str]:
+    return [w[:5] for w in _content_words_in_order(bare_statement(text))]
+
+
+def _close_copy(statement: str, premise: str) -> bool:
+    return _word_replaced(statement, premise) or _reordered(statement, premise)
+
+
+def _reordered(statement: str, premise: str) -> bool:
+    """Only words of the premise, but not in its order: roles may be swapped."""
+    mine, theirs = _stems(statement), _stems(premise)
+    return set(mine) <= set(theirs) and not _is_subsequence(mine, theirs)
+
+
+def _word_replaced(statement: str, premise: str) -> bool:
+    """The same sentence, except that one content word, or the word it starts
+    with ("Dropout improved..." -> "Adam improved..."), is another one."""
+    mine, theirs = _stems(statement), _stems(premise)
+    if not mine or not theirs:
+        return False
+    new, gone = set(mine) - set(theirs), set(theirs) - set(mine)
+    return len(new) == 1 and (len(gone) == 1 or (mine[0] in new and theirs[0] in gone))
+
+
+def _premises(statement: str, sources: list[str]) -> tuple[list[str], list[str]]:
+    """What to show the model, and which of these is the nearest sentence of
+    each source: the sentences most like the statement, alone and joined,
+    because it judges one or two sentences far better than a whole passage."""
+    words = content_words(_BRACKET_CITE.sub(" ", statement))
+    out, best_of_each = [], []
+    for source in sources:
+        text = re.sub(r"(?<=[a-z])[-\u00ad\ufffe]\s*\n\s*(?=[a-z])", "", str(source))
+        sentences = _split_sentences(" ".join(text.split()))
+        ranked = sorted(
+            range(len(sentences)),
+            key=lambda i: -len(words & content_words(sentences[i])),
+        )[:3]
+        if not ranked:
+            continue
+        best_of_each.append(sentences[ranked[0]])
+        out.extend(sentences[i] for i in ranked)
+        for size in range(2, len(ranked) + 1):
+            out.append(" ".join(sentences[i] for i in sorted(ranked[:size])))
+    if len(best_of_each) > 1:
+        out.insert(0, " ".join(best_of_each))
+    return out, best_of_each
+
+
+_NEAR_NEGATORS = {"rarely", "seldom", "hardly", "barely", "scarcely"}
+
+
+def _vetoed(statement: str, source_text: str) -> bool:
+    """True when a rule the model can't replace says no: numbers and units,
+    quoted words, how sure the paper is, cause, scope and conditions."""
+    if _needs_digitizing(statement, source_text):
+        source_text = _digitize_words(source_text)
+    if not numbers_in(statement) <= numbers_in(source_text):
+        return True
+    if not all(rule(statement, source_text) for rule in (
+        _number_words_ok, _numbers_bound, _units_ok, _multiplier_ok, _magnitude_ok,
+        _bounds_ok, _trailing_bound, _number_direction_ok, _direction_bound_ok,
+        _next_noun_ok, _elided_clause_ok, _unit_words_ok, _metrics_ok, _points_ok,
+        _to_by_ok, _against_ok, _pairs_ok, _fractions_ok, _labelled_ok,
+        _strong_ok, _period_ok,
+    )):
+        return True
+    source_norm = normalise(source_text)
+    if any(
+        normalise(next(g for g in match.groups() if g is not None)) not in source_norm
+        for match in _DOUBLE_QUOTE.finditer(statement)
+    ):
+        return True
+    words = content_words(_BRACKET_CITE.sub(" ", _PAGE_CITE.sub(" ", statement)))
+    best = _closest_sentence(words, source_text) if words else None
+    if best is None:
+        return bool(words)  # nothing in the source to compare the words with
+    if (set(_WORD.findall(normalise(best))) & _NEAR_NEGATORS) and not has_negation(statement):
+        return True  # "barely reduced" is not "reduced"
+    return not (
+        all(rule(statement, best) for rule in (
+            _verb_direction_ok, _roles_ok, _polarity_ok, _opposites_ok,
+            _certainty_ok, _advice_ok, _scope_ok, _condition_ok,
+        ))
+        and _negated_sibling_ok(statement, words, best, source_text)
+        and _hedged_sibling_ok(statement, words, best, source_text)
+    )
+
+
+def _rules_accept(statement: str, source_text: str, min_overlap: float) -> bool:
+    """Every rule, for when the model is not available: the source has the
+    statement's numbers, quoted phrases and most of its content words."""
     if _needs_digitizing(statement, source_text):
         source_text = _digitize_words(source_text)
     if not numbers_in(statement) <= numbers_in(source_text):
@@ -1553,11 +1779,44 @@ def _negated_by_context(claim: str, quote: str, page_texts, page) -> bool:
     return has_negation(before) and has_negation(claim) == has_negation(quote)
 
 
-def verify_extraction(raw: dict, page_texts: list[tuple[int, str]], trusted: dict | None = None) -> tuple[dict, dict, dict]:
+def _claim_ok(claim: str, quote: str, page_texts, page: int, judge) -> bool:
+    if _negated_by_context(claim, quote, page_texts, page):
+        return False
+    if judge is None:
+        return (
+            supported(claim, [quote], min_overlap=0.5)
+            # numbers in the same order as the quote: no swapped values
+            and _is_subsequence(numbers_list(claim), numbers_list(quote))
+            # the claim's subject must be the quote's subject
+            and _subject_in_quote(claim, quote)
+        )
+    around = sentence_around(page_around(page_texts, page, quote), quote)
+    if around is None:
+        return supported(claim, [quote], judge=judge)
+    # Always the whole sentence: "aspirin reduces mortality" may go on with
+    # "remains untested". If the claim names what the sentence calls "it", the
+    # sentence before tells; that one can explain the claim but never prove it.
+    sentence, before = around
+    premises = [sentence]
+    words = content_words(claim)
+    if before and len(words & content_words(sentence)) >= len(words) / 2:
+        premises.append(f"{before} {sentence}")
+    return _follows(claim, premises, [sentence], judge)
+
+
+def verify_extraction(
+    raw: dict,
+    page_texts: list[tuple[int, str]],
+    trusted: dict | None = None,
+    judge=None,
+    quote_instead: bool = False,
+) -> tuple[dict, dict, dict]:
     """-> (fields, evidence {field: [claim, quote, page]}, removed {field: n}).
 
     A summary claim survives only if its quote is in the paper and the claim
-    matches the quote's numbers and words. Cells get the verified page.
+    follows from it. With quote_instead, a claim that can't be proven is
+    replaced by the paper's own sentence, in quotation marks, when its quote is
+    really there. Cells get the verified page.
     """
     raw = raw if isinstance(raw, dict) else {}
     fields = _metadata(raw, page_texts)
@@ -1578,29 +1837,27 @@ def verify_extraction(raw: dict, page_texts: list[tuple[int, str]], trusted: dic
                 continue
             hint = page if type(page) is int and page > 0 else None
             found = find_quote(quote, page_texts, hint)
-            if (
-                found is None
-                or not supported(claim, [quote], min_overlap=0.5)
-                # numbers in the same order as the quote: no swapped values
-                or not _is_subsequence(numbers_list(claim), numbers_list(quote))
-                or _negated_by_context(claim, quote, page_texts, found)
-                # the claim's subject must be the quote's subject
-                or not _subject_in_quote(claim, quote)
-            ):
-                dropped += 1
-                continue
-            key = normalise(claim)
+            entry = {"claim": claim.strip(), "quote": quote.strip(), "page": found}
+            if found is None or not _claim_ok(claim, quote, page_texts, found, judge):
+                words = None
+                if quote_instead and found is not None:
+                    words = own_words(page_around(page_texts, found, quote), quote)
+                if words is None:
+                    dropped += 1
+                    continue
+                entry.update(claim=f"“{words}”", quote=words, own_words=True)
+            key = normalise(entry["claim"])
             if key in seen:
                 continue
             seen.add(key)
-            kept.append({"claim": claim.strip(), "quote": quote.strip(), "page": found})
+            kept.append(entry)
         evidence[field] = kept
         if dropped:
             removed[field] = dropped
         if kept:
             parts = []
             for entry in kept:
-                claim = entry["claim"].rstrip()
+                claim = re.sub(r"\.”$", "”", entry["claim"].rstrip())
                 stop = claim[-1] if claim[-1] in ".!?" else "."
                 claim = claim[:-1] if claim[-1] in ".!?" else claim
                 parts.append(f"{claim} (p. {entry['page']}){stop}")
@@ -1625,6 +1882,7 @@ def _split_sentences(line: str) -> list[str]:
         flags=re.I,
     )
     protected = re.sub(r"(?<=\d)\.(?=\d)", "\x00", protected)
+    protected = re.sub(r"\b([A-Z])\.(?=\s+[a-z])", "\\1\x00", protected)  # "B. subtilis"
     return [p.replace("\x00", ".").strip() for p in _SENTENCE_END.split(protected) if p.strip()]
 
 
@@ -1700,7 +1958,7 @@ def _negated_words(text: str) -> set[str]:
     return out
 
 
-def _statement_ok(statement: str, label_texts: dict) -> bool:
+def _statement_ok(statement: str, label_texts: dict, judge=None) -> bool:
     labels = []
     for group in _LABEL_GROUP.findall(statement):
         labels.extend(_LABEL.findall(group))
@@ -1709,7 +1967,7 @@ def _statement_ok(statement: str, label_texts: dict) -> bool:
         return False
     sources = [label_texts[label] for label in known]
     plain = _LABEL_GROUP.sub(" ", statement)
-    if not supported(plain, sources):
+    if not supported(plain, sources, judge=judge):
         return False
     if not _cross_label_comparison_ok(plain, sources):
         return False
@@ -1740,14 +1998,58 @@ def _structure_ok(line: str, all_numbers: set) -> bool:
     return numbers_in(_LABEL_GROUP.sub(" ", line)) <= all_numbers
 
 
-def verify_answer(answer: str, label_texts: dict[str, str], paper_count: int) -> tuple[str, int]:
+def _own_words_instead(sentence: str, label_texts: dict[str, str]) -> str | None:
+    """The sentence of the cited passage that says it, as a quotation, for a
+    chat sentence that can't be proven. Only from PDF passages ([E1]): paper
+    summaries ([S1]) are not the paper's own words."""
+    labels = [x for group in _LABEL_GROUP.findall(sentence) for x in _LABEL.findall(group)]
+    labels = [x for x in dict.fromkeys(labels) if x in label_texts and x.startswith("E")]
+    words = content_words(_LABEL_GROUP.sub(" ", sentence))
+    if len(labels) != 1 or not words:
+        return None
+    _, nearest = _premises(_LABEL_GROUP.sub(" ", sentence), [label_texts[labels[0]]])
+    if not nearest or len(words & content_words(nearest[0])) < 0.6 * len(words):
+        return None
+    shown = own_words(label_texts[labels[0]], nearest[0])
+    return None if shown is None else f"“{shown.rstrip('.')}” [{labels[0]}]."
+
+
+_PAPER_PREFIX = re.compile(r"^(?:paper|study|no\.?)?\s*\d{0,3}\s*[:.,-]*\s*")
+_YEAR_AFTER = re.compile(r"\s*\((\d{4})\)\s*:?$")
+
+
+def _names_a_paper(text: str, label_texts: dict[str, str]) -> bool:
+    """'Paper 2: Attention Is All You Need (2017)' says nothing that needs proof.
+    It must be the whole title (or all of it before the colon), word for word,
+    and the right year: leaving out a "not" would make it a finding."""
+    name = _PAPER_PREFIX.sub("", normalise(text), count=1)
+    year = _YEAR_AFTER.search(name)
+    name = _YEAR_AFTER.sub("", name).strip()
+    for label, summary in label_texts.items():
+        first_line = normalise(summary.split("\n", 1)[0])
+        title_year = _YEAR_AFTER.search(first_line)
+        title = _YEAR_AFTER.sub("", first_line).strip()
+        if label.startswith("S") and name and name in (title, title.split(":")[0].strip()):
+            return year is None or (title_year is not None and year.group(1) == title_year.group(1))
+    return False
+
+
+def verify_answer(
+    answer: str,
+    label_texts: dict[str, str],
+    paper_count: int,
+    judge=None,
+    quote_instead: bool = False,
+) -> tuple[str, int]:
     """Drop sentences (and table rows) the cited labels don't support.
 
     Works on raw [E1]/[S2] labels, before citations.resolve_citations.
     -> (clean answer, removed count); NO_ANSWER if no checked sentence survives.
+    With quote_instead, a sentence that can't be proven is replaced by the
+    sentence of the cited passage that says it, in quotation marks.
     """
     del paper_count  # labels are checked against label_texts
-    output, removed, survived = [], 0, False
+    output, removed, survived, quoted = [], 0, False, set()
     heading_indices = []
     table_header_seen = False
     combined_sources = " ".join(label_texts.values())
@@ -1766,7 +2068,7 @@ def verify_answer(answer: str, label_texts: dict[str, str], paper_count: int) ->
             heading_plain = _LABEL_GROUP.sub(" ", stripped.lstrip("#").strip())
             # Short titles ("## Methods") are structure; a heading that says
             # something ("## Adam outperforms all optimizers") must be proven.
-            if _structure_ok(stripped, all_numbers) and (
+            if _names_a_paper(heading_plain, label_texts) or _structure_ok(stripped, all_numbers) and (
                 (len(content_words(heading_plain)) < 3 and not _makes_claim(heading_plain))
                 or supported(heading_plain, [combined_sources])
             ):
@@ -1798,6 +2100,9 @@ def verify_answer(answer: str, label_texts: dict[str, str], paper_count: int) ->
             continue
         table_header_seen = False
         bold_label = re.fullmatch(r"\*\*([^*\n.!?]+)\*\*(:?)", stripped)
+        if bold_label and _names_a_paper(bold_label.group(1), label_texts):
+            output.append(line)
+            continue
         maths_only = re.fullmatch(r"\$\$.*\$\$", stripped)
         if maths_only or (
             bold_label
@@ -1815,11 +2120,17 @@ def verify_answer(answer: str, label_texts: dict[str, str], paper_count: int) ->
         for sentence in _split_sentences(line[len(prefix):]):
             if not _needs_check(sentence):
                 kept.append(sentence)
-            elif _statement_ok(sentence, label_texts):
+            elif _statement_ok(sentence, label_texts, judge):
                 kept.append(sentence)
                 survived = True
             else:
-                removed += 1
+                words = _own_words_instead(sentence, label_texts) if quote_instead else None
+                if words is None:
+                    removed += 1
+                elif words not in quoted:
+                    quoted.add(words)
+                    kept.append(words)
+                    survived = True
         if kept and any(_word_count(_LABEL_GROUP.sub(" ", s)) for s in kept):
             output.append(prefix + " ".join(kept))
 
