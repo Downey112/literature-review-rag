@@ -1274,3 +1274,13 @@ def test_to_level_not_taken_from_starting_value():
     from grounding import supported
     assert not supported("Inflation fell to 3%.", ["Inflation fell from 3% to 2%."])
     assert supported("Unemployment fell to 4%.", ["Unemployment fell to 4% in 2020."])
+
+
+def test_identical_and_unanimous_not_added_to_weaker_source():
+    from grounding import supported
+    assert not supported("Performance was identical across groups.",
+                         ["Performance was similar across groups."])
+    assert not supported("The panel was unanimous in its decision.",
+                         ["The panel agreed in its decision."])
+    assert supported("Performance was identical across groups.",
+                     ["Performance was identical across the two groups."])

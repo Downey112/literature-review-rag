@@ -424,6 +424,9 @@ _STRONG = {
     # absolute intensifiers: "largely ignored" is not "completely ignored"
     "completely", "entirely", "totally", "fully", "wholly", "universally",
     "invariably", "perfectly", "absolutely", "exclusively",
+    # "similar" is not "identical"; "agreed" is not "unanimous"
+    "identical", "identically", "unanimous", "unanimously", "flawless",
+    "flawlessly",
 }
 
 
