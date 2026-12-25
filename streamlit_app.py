@@ -21,6 +21,7 @@ Configuration (any of these, checked in order):
        LLM_API_KEY = "..."
        LLM_BASE_URL = "https://api.ilmu.ai/v1"
        LLM_MODEL = "ilmu-glm-5.3"
+       OPENALEX_API_KEY = "..."  # optional: more look-ups of shared references
        DAILY_BUDGET_RM = "2"  # optional: daily limit for all visitors together
        LLM_PRICE_IN_RM = "5.15"  # optional: price per 1M tokens, for that limit
        LLM_PRICE_OUT_RM = "16.05"
@@ -71,6 +72,8 @@ import matrix_docx
 import ocr
 import onnx_models
 import own_columns
+import page_images
+import paper_facts
 import saved_matrix
 import source_text
 
@@ -90,6 +93,8 @@ importlib.reload(matrix_docx)
 importlib.reload(checks)
 importlib.reload(citations)
 importlib.reload(ocr)
+importlib.reload(page_images)
+importlib.reload(paper_facts)
 importlib.reload(saved_matrix)
 
 from apa import (  # noqa: E402
@@ -184,6 +189,7 @@ def get_llm_config() -> dict:
         "base_url": pick("LLM_BASE_URL", DEFAULT_BASE_URL),
         "model": pick("LLM_MODEL", DEFAULT_MODEL),
         "own_key": False,
+        "openalex_key": pick("OPENALEX_API_KEY"),
         "daily_budget_rm": budget.amount(
             pick("DAILY_BUDGET_RM"), budget.DAILY_BUDGET_RM
         ),
@@ -593,6 +599,19 @@ def _combined_matrix(base_df):
     return combined[order + rest + tail]
 
 
+def _pictures_of_quotes(data: bytes, evidence: dict) -> dict[int, bytes]:
+    """{page: picture with the quotes marked}. Nice to have, so a PDF it can't
+    draw never stops the upload."""
+    quotes = [
+        (item["page"], item["quote"]) for items in evidence.values() for item in items
+    ]
+    try:
+        return page_images.marked_pages(data, quotes)
+    except Exception as exc:  # noqa: BLE001
+        print(f"WARNING: could not draw the quoted pages ({type(exc).__name__}).")
+        return {}
+
+
 def _leave_for_later(file_id: str, name: str):
     """Note a paper that could not be read because the AI has stopped."""
     st.session_state.failed_uploads[file_id] = {"name": name, "reason": "ai_stopped"}
@@ -800,6 +819,7 @@ def _process_uploads(items, cfg):
                 st.session_state.uploaded_chunks.extend(chunks)
                 st.session_state.extra_rows.append(row)
                 st.session_state.matrix_evidence[name] = evidence
+                st.session_state.page_images[name] = _pictures_of_quotes(item["data"], evidence)
                 st.session_state.removed_claims[name] = removed_claims
                 st.session_state.file_ids_by_source[name] = file_id
                 status.update(label=f"Added {name}", state="complete")
@@ -1929,6 +1949,8 @@ def _init_state():
         "own_api_key": "",
         "ai_stop": None,
         "page_texts": {},
+        "page_images": {},
+        "missing_papers": None,
         "checker_missing": False,
         "own_columns": [],
         "columns_to_add": [],
@@ -3157,7 +3179,7 @@ def main():
     # Fill the matrix tab first: the chat tab may need to build the search
     # index, which is slow with many papers, and the matrix should not wait.
     with read_tab:
-        _render_matrix(df)
+        _render_matrix(df, cfg)
     with compare_tab:
         _render_compare(cfg, df)
     with ask_tab:
@@ -3544,6 +3566,7 @@ def _remove_paper(source: str):
     state.matrix_evidence.pop(source, None)
     state.removed_claims.pop(source, None)
     state.page_texts.pop(source, None)
+    state.page_images.pop(source, None)
     file_id = state.file_ids_by_source.pop(source, None)
     if file_id is not None:
         state.uploaded_ids.discard(file_id)
@@ -3554,10 +3577,110 @@ def _remove_paper(source: str):
     state.matrix_editor_epoch += 1
 
 
-def _render_matrix(df):
+@st.cache_resource(show_spinner=False)
+def _notice_store(version) -> dict:
+    """Answers about retractions, shared by all visitors."""
+    del version
+    return {}
+
+
+def _papers_by_number(df) -> dict[int, dict]:
+    return {
+        number: {
+            "doi": paper_facts.valid_doi(row.get("DOI")),
+            "title": _known_value(row, "Title") or str(row.get("Source_file", "")),
+        }
+        for number, (_, row) in enumerate(df.iterrows(), start=1)
+    }
+
+
+def _render_retractions(papers):
+    """Warn about papers that were withdrawn, and say which ones weren't checked."""
+    dois = [p["doi"] for p in papers.values() if p["doi"]]
+    with st.spinner("Checking for retracted papers..."):
+        found = paper_facts.check_all(dois, _notice_store(_version(paper_facts)))
+    unchecked = []
+    for number, paper in papers.items():
+        notices = found.get(paper["doi"])
+        if notices is None:
+            unchecked.append(number)
+        for notice in (notices or [])[:1]:
+            when = f" ({notice['date']})" if notice["date"] else ""
+            link = f" [Read the notice](https://doi.org/{notice['doi']})." if notice["doi"] else ""
+            st.error(
+                f"**No. {number} {notice['what']}{when}:** {paper['title']}. Don't use "
+                f"it as evidence without reading why.{link}",
+                icon=":material/report:",
+            )
+    if unchecked:
+        st.caption(
+            "Not checked for retraction (no DOI, or not in the Crossref database): "
+            f"No. {', '.join(map(str, unchecked))}."
+        )
+
+
+def _render_missing_papers(papers, cfg):
+    st.subheader("Papers you may be missing")
+    st.caption(
+        "Works that at least two of your papers cite but that aren't in your matrix. "
+        "The papers' DOIs are looked up in OpenAlex, a free public database."
+    )
+    dois = tuple(p["doi"] for p in papers.values() if p["doi"])
+    if len(dois) < paper_facts.MIN_SHARED:
+        st.caption("This needs at least two papers with a DOI. You can type one into the table above.")
+        return
+    if st.button("Look for papers you may be missing", icon=":material/travel_explore:"):
+        try:
+            with st.spinner("Comparing the reference lists..."):
+                result = paper_facts.shared_references(papers, cfg["openalex_key"])
+            st.session_state.missing_papers = {"dois": dois, **result}
+        except paper_facts.LookupFailed:
+            st.session_state.missing_papers = None
+            st.warning("The database did not answer. Try again in a few minutes.")
+    result = st.session_state.missing_papers
+    if not result or result["dois"] != dois:
+        return
+    if not result["works"]:
+        st.info(
+            f"Nothing found: {result['known']} of your papers have a reference list in "
+            "OpenAlex, and no other work is cited by two of them."
+        )
+        return
+    st.dataframe(
+        pd.DataFrame([
+            {
+                "Title": work["title"],
+                "Authors": work["authors"],
+                "Year": str(work["year"] or ""),
+                "Cited by your papers": f"No. {', '.join(map(str, work['cited_by']))}",
+                "Citations overall": work["citations"],
+                "Link": work["link"],
+                "Free PDF": work["pdf"],
+            }
+            for work in result["works"]
+        ]),
+        column_config={
+            "Title": st.column_config.TextColumn(width="large"),
+            "Link": st.column_config.LinkColumn(display_text="Open"),
+            "Free PDF": st.column_config.LinkColumn(display_text="PDF"),
+        },
+        hide_index=True,
+        width="stretch",
+    )
+
+
+@st.dialog("The quote in the paper", width="large")
+def _show_page(title: str, page: int, picture: bytes):
+    st.caption(f"{title}, PDF page {page}. The words behind the statements are marked.")
+    st.image(picture, width="stretch")
+
+
+def _render_matrix(df, cfg):
     if df.empty:
         st.info("No papers yet. Add a PDF to see its matrix row here.")
         return
+    papers = _papers_by_number(df)
+    _render_retractions(papers)
 
     st.subheader("Read a paper's details")
     if "Title" in df.columns:
@@ -3569,6 +3692,7 @@ def _render_matrix(df):
         )
         paper = df.iloc[position]
         found = st.session_state.matrix_evidence.get(str(paper.get("Source_file", "")), {})
+        pictures = st.session_state.page_images.get(str(paper.get("Source_file", "")), {})
         detail_fields = _content_columns()
         tabs = st.tabs(list(detail_fields))
         for tab, field in zip(tabs, detail_fields):
@@ -3578,11 +3702,21 @@ def _render_matrix(df):
                     st.write(f"Nothing under “{field}” for this paper yet.")
                 else:
                     st.markdown(str(value))
+                shown = set()
                 for item in found.get(field, []):
-                    if item.get("own_words"):
-                        continue  # the cell already is the quote
-                    quote = str(item.get("quote", "")).replace("$", "\\$")
-                    st.markdown(f"> {quote}  \n> — p. {item.get('page')}")
+                    page = item.get("page")
+                    if not item.get("own_words"):  # there the cell already is the quote
+                        quote = str(item.get("quote", "")).replace("$", "\\$")
+                        st.markdown(f"> {quote}  \n> — p. {page}")
+                    if page in pictures and page not in shown:
+                        shown.add(page)
+                        if st.button(
+                            f"See it on page {page}",
+                            key=f"page_{position}_{field}_{page}",
+                            icon=":material/find_in_page:",
+                            type="tertiary",
+                        ):
+                            _show_page(str(paper.get("Title", "")), page, pictures[page])
         if any(item.get("own_words") for items in found.values() for item in items):
             st.caption(
                 "Sentences in “quotation marks” are the paper's own words. The app "
@@ -3770,6 +3904,8 @@ def _render_matrix(df):
             "printed, so change the capitals yourself if needed. The Word "
             "file has italics and hanging indents; the copied text does not."
         )
+
+    _render_missing_papers(papers, cfg)
 
     session_titles = {
         str(row.get("Source_file", "")): str(row.get("Title", ""))
