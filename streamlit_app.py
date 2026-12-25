@@ -12,8 +12,9 @@ The website: a Streamlit app for a literature review matrix + RAG chatbot.
 - Accepts PDFs from a Zotero library after the user signs in with Zotero or
   pastes a read-only API key; the key is kept for the browser session only.
 - Compares selected papers and drafts a literature-review outline.
-- Lets users fix matrix cells, remove papers, and download CSV, Excel,
-  BibTeX, and the chat, comparison and outline as Word (.docx).
+- Lets users choose extra matrix columns, fix cells, remove papers, and
+  download the matrix as Word, CSV, Excel and BibTeX, and the chat, comparison
+  and outline as Word (.docx).
 
 Configuration (any of these, checked in order):
   1. Streamlit secrets (Settings > Secrets on Streamlit Community Cloud):
@@ -66,8 +67,10 @@ import citations
 import embed
 import entail
 import grounding
+import matrix_docx
 import ocr
 import onnx_models
+import own_columns
 import saved_matrix
 import source_text
 
@@ -78,10 +81,12 @@ importlib.reload(onnx_models)
 importlib.reload(embed)
 importlib.reload(entail)
 importlib.reload(source_text)
+importlib.reload(own_columns)
 importlib.reload(budget)
 importlib.reload(grounding)
 importlib.reload(build_matrix)
 importlib.reload(apa)
+importlib.reload(matrix_docx)
 importlib.reload(checks)
 importlib.reload(citations)
 importlib.reload(ocr)
@@ -100,6 +105,7 @@ from build_matrix import (  # noqa: E402
     CHUNK_SIZE,
     CITATION_FIELDS,
     FIELDS,
+    extract_columns_llm,
     extract_fields_heuristic,
     extract_fields_llm,
     looks_empty,
@@ -477,6 +483,15 @@ def _evidence_for_docs(docs):
     return evidence
 
 
+def _editable_columns() -> list[str]:
+    return [*FIELDS, *CITATION_FIELDS, *st.session_state.own_columns]
+
+
+def _content_columns() -> list[str]:
+    """The columns about what a paper says: the fixed ones and the visitor's own."""
+    return [*SUMMARY_FIELDS, *st.session_state.own_columns]
+
+
 def _save_matrix_edits(editor_key):
     """data_editor callback: keep cell edits by source file, then reset it."""
     edited_rows = st.session_state.get(editor_key, {}).get("edited_rows", {})
@@ -489,7 +504,7 @@ def _save_matrix_edits(editor_key):
             continue
         source_edits = matrix_edits.setdefault(source, {})
         for field, value in changes.items():
-            if field in FIELDS or field in CITATION_FIELDS:
+            if field in _editable_columns():
                 source_edits[field] = "" if value is None else str(value)
     st.session_state.matrix_editor_epoch += 1
 
@@ -551,23 +566,29 @@ def _combined_matrix(base_df):
         )
     else:
         combined = base_df.copy()
-    # Older rows and CSVs have no citation columns yet.
-    for field in CITATION_FIELDS:
+    # Older rows and CSVs have no citation columns yet, and papers added before a
+    # column was chosen have no text for it.
+    for field in _editable_columns():
         if field not in combined.columns:
             combined[field] = ""
+    # A column that was taken away again keeps its text, but isn't shown.
+    combined = combined[
+        [c for c in combined.columns if c in _editable_columns() or c == "Source_file"]
+    ]
     if "Year" in combined.columns:
         combined["Year"] = combined["Year"].map(_format_year)
     edits = st.session_state.matrix_edits
     if edits and "Source_file" in combined.columns:
         for index, source in combined["Source_file"].items():
             for field, value in edits.get(str(source), {}).items():
-                if field in FIELDS or field in CITATION_FIELDS:
+                if field in _editable_columns():
                     combined.at[index, field] = value
     # Paper numbers (1, 2, 3...) to cite in the text, e.g. [1].
     combined["No."] = range(1, len(combined) + 1)
     order = ["No.", "Title", "Authors", "Year", "Journal", *CITATION_FIELDS]
     order = [c for c in order if c in combined.columns]
-    rest = [c for c in combined.columns if c not in order and c != "Source_file"]
+    rest = [*SUMMARY_FIELDS, *st.session_state.own_columns]
+    rest = [c for c in rest if c in combined.columns]
     tail = ["Source_file"] if "Source_file" in combined.columns else []
     return combined[order + rest + tail]
 
@@ -713,6 +734,7 @@ def _process_uploads(items, cfg):
                         page_count=page_count,
                         page_texts=page_texts,
                         judge=get_judge(),
+                        own_columns=st.session_state.own_columns,
                     )
                 else:
                     fields = extract_fields_heuristic(full_text)
@@ -733,7 +755,7 @@ def _process_uploads(items, cfg):
 
                 row = {
                     field: clean_text(str(fields.get(field) or ""))
-                    for field in FIELDS + CITATION_FIELDS
+                    for field in _editable_columns()
                 }
                 metadata = item.get("metadata") or {}
                 for field in ("Title", "Authors", "Year", "Journal", *CITATION_FIELDS):
@@ -1908,6 +1930,8 @@ def _init_state():
         "ai_stop": None,
         "page_texts": {},
         "checker_missing": False,
+        "own_columns": [],
+        "columns_to_add": [],
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -2093,11 +2117,95 @@ def _render_mendeley_controls(cfg):
         st.rerun()
 
 
+def _render_column_picker(cfg):
+    """Choose or type extra columns, and fill them for papers added earlier."""
+    # Columns of a saved matrix go into the box before it is drawn.
+    waiting = st.session_state.columns_to_add
+    if waiting:
+        st.session_state.own_columns_pick = [
+            *st.session_state.get("own_columns_pick", []), *waiting
+        ][: own_columns.MAX_OWN_COLUMNS]
+        st.session_state.columns_to_add = []
+    chosen = st.session_state.get("own_columns_pick", [])
+    picked = st.multiselect(
+        "Extra columns (optional)",
+        list(dict.fromkeys([*own_columns.READY_MADE, *chosen])),
+        max_selections=own_columns.MAX_OWN_COLUMNS,
+        accept_new_options=True,
+        placeholder="Choose, or type your own, for example Country",
+        key="own_columns_pick",
+        help=(
+            "The matrix always has Methodology, Results, Limitations and Research "
+            f"Gap. Add up to {own_columns.MAX_OWN_COLUMNS} more. The AI fills them "
+            "from each paper with a checked quote. “My notes” stays empty for you."
+        ),
+    )
+    names, messages = own_columns.usable(
+        picked, taken=[*FIELDS, *CITATION_FIELDS, "No.", "Source_file"]
+    )
+    for message in messages:
+        st.caption(message)
+    st.session_state.own_columns = names
+
+    to_fill = _papers_to_fill(names) if cfg["api_key"] else {}
+    if to_fill:
+        papers = "1 paper" if len(to_fill) == 1 else f"{len(to_fill)} papers"
+        if st.button(
+            f"Fill the new columns for {papers} already added",
+            icon=":material/auto_fix_high:",
+            help="One AI call for each paper.",
+        ) and _fill_columns(cfg, to_fill):
+            st.rerun()  # draw the page again without the button
+
+
+def _papers_to_fill(names) -> dict[str, list[str]]:
+    """{file: the chosen columns it has no text for yet}, for papers whose text is
+    still here (not the ones from a saved matrix)."""
+    todo = {}
+    for row in st.session_state.extra_rows:
+        source = str(row.get("Source_file", ""))
+        edits = st.session_state.matrix_edits.get(source, {})
+        empty = [
+            name
+            for name in own_columns.for_the_ai(names)
+            if not str(edits.get(name) or row.get(name) or "").strip()
+        ]
+        if empty and source in st.session_state.page_texts:
+            todo[source] = empty
+    return todo
+
+
+def _fill_columns(cfg, to_fill) -> bool:
+    """One AI call per paper. False if one failed, so its message stays visible."""
+    done = True
+    rows = {str(row.get("Source_file", "")): row for row in st.session_state.extra_rows}
+    for source, names in to_fill.items():
+        title = rows[source].get("Title") or source
+        try:
+            with st.status(f"Reading {title} for {', '.join(names)}...") as status:
+                cells, evidence, removed = extract_columns_llm(
+                    make_llm(cfg), st.session_state.page_texts[source], names, get_judge()
+                )
+                rows[source].update({name: clean_text(cells[name]) for name in names})
+                st.session_state.matrix_evidence.setdefault(source, {}).update(evidence)
+                st.session_state.removed_claims.setdefault(source, {}).update(removed)
+                status.update(label=f"Filled {', '.join(names)} for {title}", state="complete")
+            st.session_state.ai_stop = None
+        except Exception as exc:  # noqa: BLE001
+            done = False
+            _show_ai_error(f"Could not fill the columns for {title}.", exc, cfg)
+            if budget.stop_reason(exc):
+                break
+    st.session_state.matrix_editor_epoch += 1
+    return done
+
+
 def _render_upload_controls(cfg):
     # Uploads are open to everyone (no password). MAX_SESSION_PDFS and the
     # 20 MB file limit still cap what one visitor can add.
     st.session_state.uploads_unlocked = True
     ai_notice = st.empty()  # filled below, once this run's uploads are read
+    _render_column_picker(cfg)
     uploaded_files = st.file_uploader(
         "Add your own PDFs",
         type=["pdf"],
@@ -2207,6 +2315,25 @@ def _render_retry_controls(items):
         )
 
 
+def _bring_back_columns(rows):
+    """Give the visitor's own columns in a saved matrix their clean names, and
+    choose the ones that aren't chosen yet."""
+    if not rows:
+        return
+    fixed = [*FIELDS, *CITATION_FIELDS, "Source_file"]
+    for old in [name for name in rows[0] if name not in fixed]:
+        names, _ = own_columns.usable([old], taken=[*fixed, "No."])
+        values = [row.pop(old) for row in rows]
+        if not names:
+            continue
+        chosen = {n.casefold(): n for n in st.session_state.own_columns}
+        name = chosen.get(names[0].casefold(), names[0])
+        for row, value in zip(rows, values):
+            row[name] = value
+        if name not in st.session_state.own_columns:
+            st.session_state.columns_to_add.append(name)
+
+
 def _render_saved_matrix_upload():
     """Bring back a matrix downloaded earlier (CSV or Excel)."""
     saved_file = st.file_uploader(
@@ -2239,16 +2366,22 @@ def _render_saved_matrix_upload():
         existing_titles={
             normalise_title(row.get("Title", "")) for row in st.session_state.extra_rows
         },
+        keep_other_columns=True,
     )
+    _bring_back_columns(rows)
     for row in rows:
         st.session_state.extra_rows.append(
             {key: clean_text(value) for key, value in row.items()}
         )
     if rows:
         label = "paper" if len(rows) == 1 else "papers"
+        st.toast(f"Loaded {len(rows)} {label} from {saved_file.name}.", icon=":material/check_circle:")
         st.success(f"Loaded {len(rows)} {label} from {saved_file.name}.")
     for message in messages:
+        st.toast(message)
         st.info(message)
+    if st.session_state.columns_to_add:
+        st.rerun()  # the column box is above, so draw it again with them
 
 
 COMPARE_ASPECTS = ["Methodology", "Results", "Limitations", "Research Gap"]
@@ -2328,7 +2461,7 @@ def _summary_texts(df, sources=None) -> dict:
         parts = [f"{paper.get('Title', '')} ({paper.get('Year', '')})"]
         parts += [
             str(paper.get(field))
-            for field in SUMMARY_FIELDS
+            for field in _content_columns()
             if paper.get(field) is not None and not pd.isna(paper.get(field))
         ]
         for items in evidence.get(source, {}).values():
@@ -2648,7 +2781,11 @@ def _render_compare(cfg, df):
         max_selections=MAX_COMPARE_PAPERS,
         key=picker_key,
     )
-    aspects = st.multiselect("Compare on", COMPARE_ASPECTS, default=COMPARE_ASPECTS)
+    aspects = st.multiselect(
+        "Compare on",
+        [*COMPARE_ASPECTS, *own_columns.for_the_ai(st.session_state.own_columns)],
+        default=COMPARE_ASPECTS,
+    )
     if len(selected) < 2:
         st.caption("Pick at least two papers.")
 
@@ -2725,7 +2862,7 @@ def _render_compare(cfg, df):
         try:
             with st.spinner("Drafting the outline..."):
                 response = (OUTLINE_PROMPT | make_llm(cfg)).invoke(
-                    {"papers": _paper_blocks(df, selected, FIELDS[1:])}
+                    {"papers": _paper_blocks(df, selected, [*FIELDS[1:], *st.session_state.own_columns])}
                 )
                 outline, unsupported = grounding.verify_answer(
                     clean_text(response.content),
@@ -2934,14 +3071,15 @@ def main():
 
     df = _combined_matrix(base_df)
     paper_count = len(df)
+    asked = own_columns.for_the_ai(st.session_state.own_columns)
     if paper_count == 0:
         fact_line.caption(
-            f"No papers yet · {len(FIELDS)} fields are extracted from each paper you add"
+            f"No papers yet · {len(FIELDS) + len(asked)} fields are extracted from each paper you add"
         )
     else:
         label = "paper" if paper_count == 1 else "papers"
         fact_line.caption(
-            f"{paper_count} {label} · {len(FIELDS)} fields extracted per paper"
+            f"{paper_count} {label} · {len(FIELDS) + len(asked)} fields extracted per paper"
         )
 
     with st.sidebar:
@@ -3199,9 +3337,9 @@ def _paper_summaries(df) -> str:
             f"[S{number}] {number}. [{paper.get('Source_file', '')}] "
             f"{paper.get('Title', 'unknown')} ({paper.get('Year', '')})"
         ]
-        for field in SUMMARY_FIELDS:
+        for field in _content_columns():
             value = paper.get(field)
-            if value is not None and not pd.isna(value):
+            if value is not None and not pd.isna(value) and str(value).strip():
                 lines.append(f"{field}: {value}")
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
@@ -3240,7 +3378,7 @@ def _evidence_rows(df) -> list[dict]:
     evidence = st.session_state.get("matrix_evidence", {})
     for number, (_, paper) in enumerate(df.iterrows(), start=1):
         found = evidence.get(str(paper.get("Source_file", "")), {})
-        for field in SUMMARY_FIELDS:
+        for field in _content_columns():
             for item in found.get(field, []):
                 rows.append({
                     "No.": number,
@@ -3268,7 +3406,7 @@ def _matrix_to_excel(df, evidence=None):
             cell.font = Font(bold=True)
         for idx, col in enumerate(df.columns, start=1):
             sheet.column_dimensions[get_column_letter(idx)].width = (
-                EXCEL_WIDTHS.get(col, 20)
+                EXCEL_WIDTHS.get(col, 45)  # the visitor's own columns hold text
             )
         for row in sheet.iter_rows(min_row=2):
             for cell in row:
@@ -3414,13 +3552,13 @@ def _render_matrix(df):
         )
         paper = df.iloc[position]
         found = st.session_state.matrix_evidence.get(str(paper.get("Source_file", "")), {})
-        detail_fields = ("Methodology", "Results", "Limitations", "Research Gap")
+        detail_fields = _content_columns()
         tabs = st.tabs(list(detail_fields))
         for tab, field in zip(tabs, detail_fields):
             with tab:
                 value = paper.get(field)
-                if value is None or pd.isna(value):
-                    st.write(f"No {field.lower()} recorded for this paper.")
+                if value is None or pd.isna(value) or not str(value).strip():
+                    st.write(f"Nothing under “{field}” for this paper yet.")
                 else:
                     st.markdown(str(value))
                 for item in found.get(field, []):
@@ -3460,6 +3598,7 @@ def _render_matrix(df):
         "DOI": "medium",
         "Year": "small",
         "Source_file": "small",
+        **{name: "large" for name in st.session_state.own_columns},
     }
     flagged = _needs_checking(df)
     if flagged:
@@ -3525,7 +3664,19 @@ def _render_matrix(df):
         "journal, so check them against the PDF."
     )
 
-    csv_col, excel_col, bib_col, apa_col = st.columns(4)
+    apa_rows = [row.to_dict() for _, row in df.iterrows()]
+    word_col, excel_col, csv_col, bib_col, apa_col = st.columns(5)
+    with word_col:
+        st.download_button(
+            "Word",
+            data=matrix_docx.matrix_to_docx(apa_rows, _content_columns()),
+            file_name="literature_matrix.docx",
+            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            icon=":material/description:",
+            on_click="ignore",
+            width="stretch",
+            help="Download the matrix as a Word table (landscape), ready for a thesis",
+        )
     with csv_col:
         st.download_button(
             "CSV",
@@ -3559,10 +3710,9 @@ def _render_matrix(df):
             width="stretch",
             help="Download references as a .bib file",
         )
-    apa_rows = [row.to_dict() for _, row in df.iterrows()]
     with apa_col:
         st.download_button(
-            "APA (Word)",
+            "APA list",
             data=_apa_to_docx(apa_rows),
             file_name="apa7_references.docx",
             mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",

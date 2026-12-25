@@ -21,6 +21,13 @@ OpenAI-compatible LLM
   the reference list dropped, so limitations and future work are not missed.
   Files with no paper content (not a paper, or scanned) and duplicates of a
   paper already added are skipped with a message.
+- **Your own columns** — choose up to six more columns (Theory, Variables,
+  Sample, Country or setting, Dataset, PICO and others) or type your own. The
+  AI fills them in the same call as the rest, with the same quotes and checks;
+  papers already in the matrix are filled with one click (one AI call each).
+  "My notes" stays empty for you (`own_columns.py`).
+- **Matrix as a Word table** — landscape A4 with a repeated heading row, split
+  into readable parts when there are many columns (`matrix_docx.py`).
 - **Literature matrix** — an editable table: click a cell to fix a wrong or
   missing value, and the fix is used in the chat, comparisons and downloads
   for the session ("Undo my edits" restores the extracted values). Cells
@@ -31,7 +38,7 @@ OpenAI-compatible LLM
   article number) and DOI, read from the paper or your Mendeley/Zotero
   library and editable in the table. The "APA 7 references" panel lists
   in-text citations by paper No., e.g. (Chong et al., 2023), and an A–Z
-  reference list to copy; **APA (Word)** downloads it with italics,
+  reference list to copy; **APA list** downloads it as Word with italics,
   hanging indents and double spacing. Titles are kept as printed, so change
   them to sentence case yourself if your lecturer asks. Formatting rules
   live in `apa.py` and are tested in `test_apa.py`.
@@ -244,6 +251,8 @@ pretend AI: it uploads small PDFs, asks questions and uses up the allowance.
 ├── onnx_models.py            # downloads and opens both
 ├── benchmark/                # how good the check is, and the test set
 ├── budget.py                 # daily spending limit shared by all visitors
+├── own_columns.py            # the columns a visitor adds
+├── matrix_docx.py            # the matrix as a Word table
 ├── streamlit_app.py          # the website (matrix + chatbot)
 └── requirements.txt
 ```

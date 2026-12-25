@@ -26,12 +26,20 @@ _SHORT_FORM = re.compile(
     r"pp?|vol|dr|prof|mr|mrs|ms|st)|\b[A-Z])\.$",
     re.I,
 )
+# "Table A1." at the start of a line or sentence belongs to the caption after it.
+_CAPTION_LABEL = re.compile(r"(?:^|[.\n]\s*)(?:table|figure|fig\.?)\s+[A-Z]?\d{0,2}[a-z]?\.$", re.I)
 # Only lines that can't be anything else: "We found no evidence that" is short and
 # stands above a capital letter too.
 _HEADING = re.compile(
     r"\s*(?:\d{1,2}(?:\.\d{1,2}){0,3}\.?\s+[A-Z][^.!?;,]{0,60}|"
     r"(?:abstract|introduction|background|related work|(?:materials and )?methods?|methodology|"
     r"results?(?: and discussion)?|findings|discussion|conclusions?|limitations?|future work))\s*",
+    re.I,
+)
+# Captions and small print say nothing about the study.
+_NOT_A_FINDING = re.compile(
+    r"(?:appendix|table|figure|fig\.|supplementary|keywords?|copyright|©|https?:|doi\b|"
+    r"received|accepted|published|correspondence)\b",
     re.I,
 )
 _DASHES = str.maketrans({c: "-" for c in "‐‑‒–—−"})
@@ -72,6 +80,7 @@ def _stops(text: str) -> list[int]:
         m.end()
         for m in _STOP.finditer(text)
         if not _SHORT_FORM.search(text[max(0, m.start() - 12) : m.start() + 1])
+        and not _CAPTION_LABEL.search(text[max(0, m.start() - 24) : m.start() + 1])
     ]
 
 
@@ -159,6 +168,7 @@ def own_words(text: str, quote: str) -> str | None:
         or letters / len(sentence) < 0.75  # a table row or a formula
         or not _ends_well(sentence)
         or sentence[0].islower()
+        or _NOT_A_FINDING.match(sentence)
     ):
         return None
     return sentence

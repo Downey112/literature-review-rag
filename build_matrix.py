@@ -32,7 +32,8 @@ from langchain_community.vectorstores import FAISS
 import embed
 import entail
 from budget import stop_reason
-from grounding import NOT_STATED, verify_extraction
+from grounding import NOT_STATED, verify_columns, verify_extraction
+from own_columns import for_the_ai, prompt_lines
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -119,6 +120,39 @@ with plain Unicode symbols, not LaTeX: β₁ = 0.9, O(1/√T), x², ≤, ≥, �
 
 --- PAPER TEXT START ---
 {paper_text}
+--- PAPER TEXT END ---
+
+JSON:
+"""
+
+
+# Added to the prompt above when the visitor chose extra columns.
+EXTRA_KEYS = """Also extract these extra keys, in the same JSON object. Each is a JSON list of
+1-3 objects {"claim", "quote", "page"} under the same rules as Methodology, or []
+if the paper does not say. Use the key names exactly as written here:
+%s
+
+"""
+PAPER_START = "--- PAPER TEXT START ---"
+
+# For papers that are already in the matrix when a column is added.
+COLUMNS_PROMPT = """You are a research assistant. From the scientific paper text below, extract
+exactly these keys, named exactly as written here:
+%s
+
+Each key is a JSON list of 1-3 objects {"claim": "...", "quote": "...", "page": N},
+or [] if the paper does not say. Every statement is checked by code against the
+paper, so only report what the paper itself says:
+- "quote" is copied character for character from ONE place in the paper: 8-40
+  consecutive words, no ellipses, no changes, no joining of two places.
+- "page" is the number of the "[Page N]" marker the quote sits under.
+- "claim" restates the quote closely, in the paper's own words, in one sentence.
+  Copy every number exactly. Add nothing that the quote does not say.
+
+Return ONLY a valid JSON object with those keys.
+
+--- PAPER TEXT START ---
+%s
 --- PAPER TEXT END ---
 
 JSON:
@@ -303,6 +337,7 @@ def extract_fields_llm(
     page_texts: list[tuple[int, str]] | None = None,
     trusted: dict | None = None,
     judge=None,
+    own_columns=(),
 ) -> dict:
     """Ask the LLM for the fields with a verbatim quote behind every
     statement, then keep only what grounding.verify_extraction proves, or the
@@ -318,26 +353,54 @@ def extract_fields_llm(
     if page_texts is None:
         page_texts = [(1, paper_text)]
     prompt = EXTRACTION_PROMPT.format(paper_text=prepare_paper_text(paper_text))
+    asked = for_the_ai(own_columns)
+    if asked:
+        prompt = prompt.replace(PAPER_START, EXTRA_KEYS % prompt_lines(asked) + PAPER_START, 1)
+
+    def read(raw):
+        fields, evidence, removed = verify_extraction(
+            raw, page_texts, trusted, judge, quote_instead=True
+        )
+        own = verify_columns(raw, asked, page_texts, judge, quote_instead=True)
+        for found, more in zip((fields, evidence, removed), own):
+            found.update(more)
+        fields["DOI"] = normalise_doi(fields.get("DOI", ""))
+        return {**fields, "_evidence": evidence, "_removed": removed}
+
+    try:
+        return _ask_for_json(llm, prompt, read)
+    except ValueError as exc:
+        print(f"WARNING: LLM extraction failed ({exc}); using heuristics.")
+        return extract_fields_heuristic(paper_text, reason="LLM extraction failed")
+
+
+def _ask_for_json(llm, prompt: str, read):
+    """read(the JSON object in the LLM's reply). Tries twice, then raises
+    ValueError. Errors another try can't fix are raised as they are."""
     last_error = None
     for _attempt in range(2):
         try:
-            response = llm.invoke(prompt)
-            raw = _parse_json_object(str(response.content))
+            raw = _parse_json_object(str(llm.invoke(prompt).content))
             if not isinstance(raw, dict):
                 raise ValueError("LLM reply is not a JSON object")
-            fields, evidence, removed = verify_extraction(
-                raw, page_texts, trusted, judge, quote_instead=True
-            )
-            fields["DOI"] = normalise_doi(fields.get("DOI", ""))
-            fields["_evidence"] = evidence
-            fields["_removed"] = removed
-            return fields
+            return read(raw)
         except Exception as exc:  # noqa: BLE001
             if stop_reason(exc):
                 raise
             last_error = exc
-    print(f"WARNING: LLM extraction failed ({last_error}); using heuristics.")
-    return extract_fields_heuristic(paper_text, reason="LLM extraction failed")
+    raise ValueError(str(last_error)) from last_error
+
+
+def extract_columns_llm(llm, page_texts: list[tuple[int, str]], names, judge=None):
+    """(cells, evidence, removed) for extra columns of a paper that was read
+    earlier. Raises ValueError if the LLM's reply can't be used."""
+    asked = for_the_ai(names)
+    paper = prepare_paper_text(paper_text_with_pages(page_texts))
+    return _ask_for_json(
+        llm,
+        COLUMNS_PROMPT % (prompt_lines(asked), paper),
+        lambda raw: verify_columns(raw, asked, page_texts, judge, quote_instead=True),
+    )
 
 
 def extract_fields_heuristic(
