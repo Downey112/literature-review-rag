@@ -28,6 +28,15 @@ OpenAI-compatible LLM
   "My notes" stays empty for you (`own_columns.py`).
 - **Matrix as a Word table** — landscape A4 with a repeated heading row, split
   into readable parts when there are many columns (`matrix_docx.py`).
+- **See it in the paper** — every quote has a "See it on page 5" button that
+  shows the real PDF page with the words marked in yellow (`page_images.py`).
+- **Retraction warning** — each paper's DOI is looked up in Crossref, which
+  includes the Retraction Watch list. A retracted paper gets a red warning with
+  a link to the notice; papers that could not be checked are listed as such
+  (`paper_facts.py`).
+- **Papers you may be missing** — one click compares the reference lists of your
+  papers in OpenAlex and lists works that several of them cite but that aren't
+  in your matrix, with links and free PDFs where they exist.
 - **Literature matrix** — an editable table: click a cell to fix a wrong or
   missing value, and the fix is used in the chat, comparisons and downloads
   for the session ("Undo my edits" restores the extracted values). Cells
@@ -151,6 +160,11 @@ another model. Each call's likely cost is set aside before it is sent and replac
 by the real cost from the reply. The count starts again at midnight (Malaysia
 time) and whenever the app restarts, so treat it as a brake, not as accounting.
 
+### OpenAlex key (optional)
+
+"Papers you may be missing" works without a key. If many people use the app, a
+free key from https://openalex.org raises the daily limit: `OPENALEX_API_KEY=...`
+
 ### Connect Mendeley (optional)
 
 1. Register an app at https://dev.mendeley.com/myapps.html.
@@ -252,6 +266,8 @@ pretend AI: it uploads small PDFs, asks questions and uses up the allowance.
 ├── benchmark/                # how good the check is, and the test set
 ├── budget.py                 # daily spending limit shared by all visitors
 ├── own_columns.py            # the columns a visitor adds
+├── page_images.py            # PDF pages with the quotes marked
+├── paper_facts.py            # retractions (Crossref) and shared references (OpenAlex)
 ├── matrix_docx.py            # the matrix as a Word table
 ├── streamlit_app.py          # the website (matrix + chatbot)
 └── requirements.txt

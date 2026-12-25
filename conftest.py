@@ -8,11 +8,13 @@ key, network or browser is needed.
 import importlib
 import json
 import os
+import re
 from pathlib import Path
 
 import dotenv
 import langchain_openai
 import pytest
+import requests
 import streamlit as st
 from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -78,7 +80,7 @@ class Paper:
 
     @property
     def file_name(self):
-        return self.title.lower().replace(" ", "_") + ".pdf"
+        return re.sub(r"[^a-z0-9]+", "_", self.title.lower())[:50] + ".pdf"
 
     def pdf(self):
         filler = "This page describes the setting of the study and the people who took part in it."
@@ -208,6 +210,11 @@ def app(monkeypatch):
     monkeypatch.setenv("LLM_API_KEY", "shared-key")
     st.cache_resource.clear()
     CALLS.clear()
+
+    def no_internet(*args, **kwargs):
+        raise requests.ConnectionError("tests have no internet")
+
+    monkeypatch.setattr(requests, "get", no_internet)
     REPLY["with"] = lambda prompt: AssertionError("the test set no reply for the AI")
     yield App()
     st.cache_resource.clear()
