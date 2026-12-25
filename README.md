@@ -68,6 +68,9 @@ OpenAI-compatible LLM
   are kept only if they are printed in the paper's header. A "Check these
   results" box still flags very high scores (98% and above) and results with
   no numbers (`checks.py`).
+- **Malay papers** — get the same protection as English ones (`malay.py`).
+  You can ask in Malay about any paper; answers are in the language of the
+  paper, because a translation could not be checked against it.
 - **Measured, not just promised** — on 30 papers it had never seen, the
   checker stopped 86-89% of false test statements and kept 90-93% of true
   ones, against 71-73% and 72-77% for the rules-only version before it. On
@@ -261,6 +264,7 @@ pretend AI: it uploads small PDFs, asks questions and uses up the allowance.
 ├── grounding.py              # checks every statement against the PDF text
 ├── entail.py                 # the small model that helps with that check
 ├── source_text.py            # finds a quote and the whole sentence around it
+├── malay.py                  # Malay words for the rules
 ├── embed.py                  # the small model that finds passages
 ├── onnx_models.py            # downloads and opens both
 ├── benchmark/                # how good the check is, and the test set

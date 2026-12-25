@@ -335,7 +335,9 @@ RAG_PROMPT = ChatPromptTemplate.from_messages(
             "it cites, using their words and exact numbers. Code checks each "
             "sentence against what it cites and deletes any it can't find "
             "there. Never add background knowledge, opinions or your own "
-            "conclusions.\n"
+            "conclusions. Write in the language of the excerpts and summaries, "
+            "even if the question is in another language: a translation can't be "
+            "checked.\n"
             "6. Keep answers short and scannable: bold labels or #### headings "
             "only (never #, ## or ###).\n\n"
             "Formatting: write every formula, variable and symbol in LaTeX. "
@@ -2434,7 +2436,7 @@ GROUNDING_RULES = (
     "Use ONLY the material below. Never use outside knowledge. Use only "
     "what the material says; if it doesn't say, leave it out. Code checks "
     "every sentence against the labels it cites and deletes any it can't "
-    "find there. Write maths in LaTeX "
+    "find there. Write in the language of the material. Write maths in LaTeX "
     "($...$). Use #### headings only (never #, ## or ###)."
 )
 COMPARE_PROMPT = ChatPromptTemplate.from_messages(
@@ -3245,7 +3247,8 @@ def _render_chat(cfg, df):
         st.caption(
             "Answers use retrieved passages only. [No. 2, p. 5] means paper "
             "No. 2, PDF page 5; the passages are listed under each answer. "
-            "Sentences in “quotation marks” are the paper's own words."
+            "Sentences in “quotation marks” are the paper's own words. You can ask in "
+            "Malay; answers are in the language of the paper, so they can be checked."
         )
     if not cfg["api_key"]:
         st.info(

@@ -81,8 +81,8 @@ Methodology, Results, Limitations and Research Gap are each a JSON list of
   places. Do not fix spelling or spacing.
 - "page" is the number of the "[Page N]" marker the quote sits under (1 if
   there are no markers).
-- "claim" restates the quote closely, in the paper's own words, in one
-  sentence. Copy every number exactly as it appears in the quote. Add
+- "claim" restates the quote closely, in the paper's own words and language, in
+  one sentence. Copy every number exactly as it appears in the quote. Add
   nothing that the quote does not say.
 - Limitations: only limitations the authors themselves state.
 - Research Gap: only future work, open questions or gaps the authors
@@ -148,7 +148,7 @@ paper, so only report what the paper itself says:
 - "quote" is copied character for character from ONE place in the paper: 8-40
   consecutive words, no ellipses, no changes, no joining of two places.
 - "page" is the number of the "[Page N]" marker the quote sits under.
-- "claim" restates the quote closely, in the paper's own words, in one sentence.
+- "claim" restates the quote closely, in the paper's own words and language, in one sentence.
   Copy every number exactly. Add nothing that the quote does not say.
 
 Return ONLY a valid JSON object with those keys.
