@@ -30,6 +30,7 @@ from langchain_community.document_loaders import PyPDFLoader, TextLoader
 from langchain_community.embeddings import HuggingFaceEmbeddings
 from langchain_community.vectorstores import FAISS
 
+from budget import stop_reason
 from grounding import NOT_STATED, verify_extraction
 
 # ---------------------------------------------------------------------------
@@ -308,7 +309,8 @@ def extract_fields_llm(
     page_texts are the real PDF pages [(1-based page, text)]; quotes are
     searched there. trusted holds the user's own library metadata (used
     as-is). Adds "_evidence" and "_removed" keys for the app. Retries once
-    if the reply is not valid JSON; then falls back to heuristics.
+    if the reply is not valid JSON; then falls back to heuristics. Errors
+    another try can't fix (allowance used up, no credit, bad key) are raised.
     """
     del page_count  # pages now come from where the quote is really found
     if page_texts is None:
@@ -327,6 +329,8 @@ def extract_fields_llm(
             fields["_removed"] = removed
             return fields
         except Exception as exc:  # noqa: BLE001
+            if stop_reason(exc):
+                raise
             last_error = exc
     print(f"WARNING: LLM extraction failed ({last_error}); using heuristics.")
     return extract_fields_heuristic(paper_text, reason="LLM extraction failed")
