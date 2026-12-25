@@ -70,6 +70,16 @@ def test_every_call_uses_up_some_of_the_shared_allowance(app):
     assert "97% left" in app.at.sidebar.get("progress")[0].proto.text
 
 
+@pytest.mark.parametrize("load,says", [
+    (lambda: (lambda premise, statement: (0.99, 0.0)), "search and statement checker are ready"),
+    (lambda: None, "statement checker is NOT working"),
+])
+def test_the_self_test_tells_if_the_models_work(app, monkeypatch, load, says):
+    monkeypatch.setattr(entail, "load", load)
+    app.at.query_params["selftest"] = "1"
+    assert says in app.run().text("caption")
+
+
 # --- the shared allowance is used up ----------------------------------------
 def test_nothing_is_sent_when_the_allowance_is_used_up(app, monkeypatch):
     monkeypatch.setenv("DAILY_BUDGET_RM", "0")
