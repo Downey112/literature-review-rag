@@ -134,6 +134,7 @@ CSV_PATH = PROJECT_ROOT / "output" / "literature_matrix.csv"
 DEFAULT_BASE_URL = "https://api.ilmu.ai/v1"
 DEFAULT_MODEL = "ilmu-glm-5.3"
 MAX_SESSION_PDFS = 10
+MAX_PICTURE_BYTES = 20 * 1024 * 1024  # page pictures one visitor may hold
 MAX_LIBRARY_PDF_BYTES = 20 * 1024 * 1024
 MAX_MENDELEY_PDF_BYTES = MAX_LIBRARY_PDF_BYTES
 
@@ -605,6 +606,9 @@ def _pictures_of_quotes(data: bytes, evidence: dict) -> dict[int, bytes]:
     quotes = [
         (item["page"], item["quote"]) for items in evidence.values() for item in items
     ]
+    kept = sum(len(p) for pages in st.session_state.page_images.values() for p in pages.values())
+    if kept > MAX_PICTURE_BYTES:
+        return {}
     try:
         return page_images.marked_pages(data, quotes)
     except Exception as exc:  # noqa: BLE001
@@ -3584,6 +3588,11 @@ def _notice_store(version) -> dict:
     return {}
 
 
+def _as_text(text) -> str:
+    """Text from a PDF or a database, shown as it is: no links, no formatting."""
+    return re.sub(r"([\\`*_{}\[\]()#+!|<>$~:])", r"\\\1", str(text))
+
+
 def _papers_by_number(df) -> dict[int, dict]:
     return {
         number: {
@@ -3608,7 +3617,7 @@ def _render_retractions(papers):
             when = f" ({notice['date']})" if notice["date"] else ""
             link = f" [Read the notice](https://doi.org/{notice['doi']})." if notice["doi"] else ""
             st.error(
-                f"**No. {number} {notice['what']}{when}:** {paper['title']}. Don't use "
+                f"**No. {number} {notice['what']}{when}:** {_as_text(paper['title'])}. Don't use "
                 f"it as evidence without reading why.{link}",
                 icon=":material/report:",
             )
@@ -3625,21 +3634,21 @@ def _render_missing_papers(papers, cfg):
         "Works that at least two of your papers cite but that aren't in your matrix. "
         "The papers' DOIs are looked up in OpenAlex, a free public database."
     )
-    dois = tuple(p["doi"] for p in papers.values() if p["doi"])
-    if len(dois) < paper_facts.MIN_SHARED:
+    these = [(p["doi"], p["title"]) for p in papers.values()]
+    if sum(bool(doi) for doi, _ in these) < paper_facts.MIN_SHARED:
         st.caption("This needs at least two papers with a DOI. You can type one into the table above.")
         return
     if st.button("Look for papers you may be missing", icon=":material/travel_explore:"):
         try:
             with st.spinner("Comparing the reference lists..."):
                 result = paper_facts.shared_references(papers, cfg["openalex_key"])
-            st.session_state.missing_papers = {"dois": dois, **result}
+            st.session_state.missing_papers = {"papers": these, **result}
         except paper_facts.LookupFailed:
             st.session_state.missing_papers = None
             st.warning("The database did not answer. Try again in a few minutes.")
     result = st.session_state.missing_papers
-    if not result or result["dois"] != dois:
-        return
+    if not result or result["papers"] != these:
+        return  # the numbers of the papers may have changed
     if not result["works"]:
         st.info(
             f"Nothing found: {result['known']} of your papers have a reference list in "
@@ -3671,7 +3680,7 @@ def _render_missing_papers(papers, cfg):
 
 @st.dialog("The quote in the paper", width="large")
 def _show_page(title: str, page: int, picture: bytes):
-    st.caption(f"{title}, PDF page {page}. The words behind the statements are marked.")
+    st.caption(f"{_as_text(title)}, PDF page {page}. The words behind the statements are marked.")
     st.image(picture, width="stretch")
 
 
@@ -3706,7 +3715,7 @@ def _render_matrix(df, cfg):
                 for item in found.get(field, []):
                     page = item.get("page")
                     if not item.get("own_words"):  # there the cell already is the quote
-                        quote = str(item.get("quote", "")).replace("$", "\\$")
+                        quote = _as_text(item.get("quote", ""))
                         st.markdown(f"> {quote}  \n> — p. {page}")
                     if page in pictures and page not in shown:
                         shown.add(page)

@@ -14,6 +14,7 @@ from source_text import span_of
 WIDTH = 900  # pixels; readable on a laptop, about 100 KB a page
 JPEG_QUALITY = 70
 MAX_PAGES = 12  # per paper
+MAX_HEIGHT = 2.5  # times the width; a PDF can claim a page is a kilometre long
 MARK = (255, 205, 0, 105)
 
 
@@ -51,6 +52,8 @@ def _marked_page(page, quotes: list[str]) -> bytes | None:
     if not lines:
         return None
     left, bottom, right, top = page.get_cropbox()
+    if not (right - left > 50 and 0 < top - bottom < MAX_HEIGHT * (right - left)):
+        return None
     scale = WIDTH / (right - left)
     bitmap = page.render(scale=scale)
     try:

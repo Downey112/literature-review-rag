@@ -14,13 +14,13 @@ instead of an all-clear.
 import re
 import time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor, wait
 
 import requests
 
 AGENT = {"User-Agent": "literature-matrix/1.0"}
-TIMEOUT = 8  # seconds for one question
-PATIENCE = 12  # seconds for all of them together
+TIMEOUT = 12  # seconds
+PER_QUESTION = 40
+MAX_REMEMBERED = 5000
 TRY_AGAIN_AFTER = 600  # seconds until an unanswered DOI is asked again
 KEEP_FOR = 24 * 3600
 
@@ -42,8 +42,11 @@ class LookupFailed(Exception):
 
 def valid_doi(text) -> str:
     """The bare DOI in lower case, or "" if it doesn't look like one."""
-    match = re.search(r"10\.\d{4,9}/[^\s\"<>|,]+", str(text or ""))
-    return match.group(0).rstrip(".;)]").lower() if match else ""
+    match = re.search(r"10\.\d{4,9}/[^\s\"<>|]{1,200}", str(text or ""))
+    doi = match.group(0).rstrip(".,;:]") if match else ""
+    while doi.endswith(")") and doi.count(")") > doi.count("("):
+        doi = doi[:-1].rstrip(".,;:")  # "(10.1000/x)" but "10.1016/S0140-6736(97)11096-0"
+    return doi.lower()
 
 
 def _ask(url: str, **params) -> dict | None:
@@ -67,37 +70,67 @@ def _date(update: dict) -> str:
     return "-".join(f"{int(p):02d}" for p in parts if p) if parts else ""
 
 
-def notices(doi: str) -> list[dict] | None:
-    """Serious notices about a paper, newest first; [] for none; None if Crossref
-    doesn't have the paper (it can't say then)."""
-    answer = _ask(f"https://api.crossref.org/works/{requests.utils.quote(doi, safe='/')}")
-    if answer is None:
-        return None
-    found = [
-        {"what": SERIOUS[u["type"]], "kind": u["type"], "date": _date(u), "doi": u.get("DOI", "")}
-        for u in (answer.get("message") or {}).get("updated-by") or []
-        if u.get("type") in SERIOUS
-    ]
-    return sorted(found, key=lambda n: n["date"], reverse=True)
+def notices(dois: list[str]) -> dict[str, list[dict]]:
+    """{doi: serious notices, newest first} for the papers Crossref has; a paper
+    that is missing from the answer could not be checked. Raises LookupFailed."""
+    # One question for all of them: Crossref limits how many can be asked at once.
+    # A comma separates filters, so a DOI with one in it can't be asked for.
+    wanted = [d for d in dois if "," not in d]
+    found = {}
+    for start in range(0, len(wanted), PER_QUESTION):
+        batch = wanted[start : start + PER_QUESTION]
+        answer = _ask(
+            "https://api.crossref.org/works",
+            filter=",".join(f"doi:{d}" for d in batch),
+            select="DOI,updated-by",
+            rows=PER_QUESTION,
+        )
+        items = ((answer or {}).get("message") or {}).get("items")
+        if not isinstance(items, list):
+            raise LookupFailed("unexpected answer")
+        for item in items:
+            doi = str(item.get("DOI", "")).lower()
+            if doi in batch:
+                found[doi] = sorted(
+                    (
+                        {
+                            "what": SERIOUS[u["type"]],
+                            "kind": u["type"],
+                            "date": _date(u),
+                            "doi": valid_doi(u.get("DOI")),
+                        }
+                        for u in item.get("updated-by") or []
+                        if u.get("type") in SERIOUS
+                    ),
+                    key=lambda n: n["date"],
+                    reverse=True,
+                )
+    return found
 
 
 def check_all(dois, store: dict, now=time.time) -> dict[str, list[dict] | None]:
     """{doi: notices, or None if it could not be checked}. store remembers answers
-    between calls (and visitors): {doi: (when, answer)}."""
+    between calls and visitors: {doi: (when, answer)}."""
+    dois = [d for d in dict.fromkeys(dois) if d]
+
     def fresh(doi):
         when, answer = store.get(doi, (0, None))
         return now() - when < (TRY_AGAIN_AFTER if answer is None else KEEP_FOR)
 
-    todo = [d for d in dict.fromkeys(dois) if d and not fresh(d)]
+    todo = [d for d in dois if not fresh(d)]
     if todo:
-        pool = ThreadPoolExecutor(max_workers=5)
-        asked = {pool.submit(notices, doi): doi for doi in todo}
-        done, _ = wait(asked, timeout=PATIENCE)
-        pool.shutdown(wait=False, cancel_futures=True)
-        for task, doi in asked.items():
-            failed = task not in done or task.exception() is not None
-            store[doi] = (now(), None if failed else task.result())
-    return {doi: store[doi][1] for doi in dict.fromkeys(dois) if doi}
+        try:
+            found = notices(todo)
+        except LookupFailed:
+            found = {}
+        for doi in todo:
+            answer = found.get(doi)
+            # Another visitor's good answer is worth more than this failure.
+            if answer is not None or not (doi in store and fresh(doi)):
+                store[doi] = (now(), answer)
+        for old in list(store)[: max(0, len(store) - MAX_REMEMBERED)]:
+            store.pop(old, None)
+    return {doi: store.get(doi, (0, None))[1] for doi in dois}
 
 
 # ---------------------------------------------------------------------------

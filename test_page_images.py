@@ -38,6 +38,11 @@ def test_pages_without_the_words_are_left_out():
     assert marked_pages(PDF, [(2, "surveyed 120 students in two public universities"), (9, "x y z")]) == {}
 
 
+def test_a_page_of_a_kilometre_is_not_drawn():
+    endless = PDF.replace(b"[0 0 595 842]", b"[0 0 595 9999]")
+    assert marked_pages(endless, [(1, "surveyed 120 students in two public universities")]) == {}
+
+
 def test_the_app_shows_the_page(app):
     sleep = Paper("Sleep and exam scores")
     app.papers(sleep).run().upload(sleep)

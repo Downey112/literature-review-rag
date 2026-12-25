@@ -8,6 +8,7 @@ key, network or browser is needed.
 import importlib
 import json
 import os
+import re
 from pathlib import Path
 
 import dotenv
@@ -79,7 +80,7 @@ class Paper:
 
     @property
     def file_name(self):
-        return self.title.lower().replace(" ", "_") + ".pdf"
+        return re.sub(r"[^a-z0-9]+", "_", self.title.lower())[:50] + ".pdf"
 
     def pdf(self):
         filler = "This page describes the setting of the study and the people who took part in it."

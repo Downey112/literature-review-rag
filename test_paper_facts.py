@@ -9,10 +9,21 @@ import paper_facts
 from conftest import Paper
 from paper_facts import check_all, notices, shared_references, valid_doi
 
-RETRACTED = {"message": {"updated-by": [
-    {"type": "correction", "DOI": "10.1/c", "updated": {"date-parts": [[2004, 3, 6]]}},
-    {"type": "retraction", "DOI": "10.1/notice", "updated": {"date-parts": [[2010, 2, 6]]}},
-]}}
+NOTICES = [
+    {"type": "correction", "DOI": "10.1000/c", "updated": {"date-parts": [[2004, 3, 6]]}},
+    {"type": "retraction", "DOI": "10.1000/notice", "updated": {"date-parts": [[2010, 2, 6]]}},
+]
+
+
+def crossref(**papers):
+    """Crossref knows these papers: name -> its notices."""
+    def answer(url, params):
+        asked = [f.split("doi:10.1000/")[1] for f in params["filter"].split(",")]
+        return 200, {"message": {"items": [
+            {"DOI": f"10.1000/{n.upper()}", **({"updated-by": papers[n]} if papers[n] else {})}
+            for n in asked if n in papers
+        ]}}
+    return answer
 
 
 def database(monkeypatch, answer):
@@ -33,7 +44,7 @@ def database(monkeypatch, answer):
 @pytest.mark.parametrize("text,doi", [
     ("https://doi.org/10.1016/S0140-6736(97)11096-0", "10.1016/s0140-6736(97)11096-0"),
     ("doi: 10.3390/a17060231.", "10.3390/a17060231"), ("unknown", ""), (None, ""),
-    ("10.1/x|10.2/y", ""),
+    ("10.1/x|10.2/y", ""), ("(10.1000/x).", "10.1000/x"), ("10.1234/study(2024)", "10.1234/study(2024)"),
 ])
 def test_valid_doi(text, doi):
     assert valid_doi(text) == doi
@@ -41,26 +52,40 @@ def test_valid_doi(text, doi):
 
 # --- retractions ---------------------------------------------------------------
 def test_a_retraction_is_found_and_a_correction_is_not_an_alarm(monkeypatch):
-    database(monkeypatch, lambda url, params: (200, RETRACTED))
-    (notice,) = notices("10.1000/x")
-    assert notice == {"what": "was retracted", "kind": "retraction", "date": "2010-02-06", "doi": "10.1/notice"}
+    calls = database(monkeypatch, crossref(bad=NOTICES, fine=[], fixed=NOTICES[:1]))
+    found = notices(["10.1000/bad", "10.1000/fine", "10.1000/fixed", "10.1000/not-there"])
+    assert found == {
+        "10.1000/bad": [{"what": "was retracted", "kind": "retraction", "date": "2010-02-06", "doi": "10.1000/notice"}],
+        "10.1000/fine": [], "10.1000/fixed": [],
+    }
+    assert len(calls) == 1  # one question for all
 
 
-def test_unknown_is_never_an_all_clear(monkeypatch):
-    replies = {"none": (200, {"message": {}}), "arxiv": (404, None), "down": (503, None), "gone": requests.ConnectionError()}
-    database(monkeypatch, lambda url, params: replies[url.rsplit("/", 1)[1]])
-    found = check_all([f"10.1000/{name}" for name in replies], store={})
-    assert found == {"10.1000/none": [], "10.1000/arxiv": None, "10.1000/down": None, "10.1000/gone": None}
+@pytest.mark.parametrize("reply", [(503, None), (200, {}), (200, {"message": None}), requests.ConnectionError()])
+def test_unknown_is_never_an_all_clear(monkeypatch, reply):
+    database(monkeypatch, lambda url, params: reply)
+    assert check_all(["10.1000/x", "", "10.1000/x"], store={}) == {"10.1000/x": None}
 
 
 def test_answers_are_remembered_and_failures_asked_again_later(monkeypatch):
-    calls = database(monkeypatch, lambda url, params: (200, RETRACTED) if "good" in url else (503, None))
-    store, clock = {}, [1_000_000]
-    dois = ["10.1000/good", "10.1000/bad"]
-    for seconds, expected in ((0, 2), (60, 2), (700, 3), (90_000, 5)):
+    calls = database(monkeypatch, crossref(good=NOTICES))
+    store, clock = {}, [0]
+    for seconds, expected in ((0, 1), (60, 1), (700, 2), (90_000, 3)):
         clock[0] = 1_000_000 + seconds
-        check_all(dois, store, now=lambda: clock[0])
+        check_all(["10.1000/good", "10.1000/unknown"], store, now=lambda: clock[0])
         assert len(calls) == expected
+    assert "unknown" in calls[1][1]["filter"] and "good" not in calls[1][1]["filter"]
+
+
+def test_a_failure_never_replaces_another_visitors_answer(monkeypatch):
+    store = {}
+
+    def slow(url, params):
+        store["10.1000/x"] = (paper_facts.time.time(), [{"what": "was retracted"}])
+        return 503, None
+
+    database(monkeypatch, slow)
+    assert check_all(["10.1000/x"], store)["10.1000/x"] == [{"what": "was retracted"}]
 
 
 # --- papers you may be missing ----------------------------------------------------
@@ -123,14 +148,22 @@ SLEEP, APPS = WithDoi("Sleep and exam scores", "10.1000/a"), WithDoi("Study apps
 
 
 def test_the_app_warns_about_a_retracted_paper(app, monkeypatch):
-    database(monkeypatch, lambda url, params: (200, RETRACTED) if url.endswith("/a") else (404, None))
+    database(monkeypatch, crossref(a=NOTICES))
     app.papers(SLEEP, APPS).run().upload(SLEEP, APPS)
     assert "Sleep and exam scores" in app.text("error") and "was retracted (2010-02-06)" in app.text("error")
     assert "No. 2" in app.text("caption")  # could not be checked
 
 
+def test_a_title_can_not_put_a_link_in_the_warning(app, monkeypatch):
+    database(monkeypatch, crossref(a=NOTICES))
+    trap = WithDoi("Read [the notice](https://bad.example) first", "10.1000/a")
+    app.papers(trap).run().upload(trap)
+    assert "](https://bad.example)" not in app.text("error")
+    assert "https://doi.org/10.1000/notice" in app.text("error")
+
+
 def test_the_app_lists_papers_you_may_be_missing(app, monkeypatch):
-    database(monkeypatch, lambda url, params: openalex(url, params) if "openalex" in url else (200, {"message": {}}))
+    database(monkeypatch, lambda url, params: openalex(url, params) if "openalex" in url else crossref(a=[], b=[])(url, params))
     app.papers(SLEEP, APPS).run().upload(SLEEP, APPS)
     app.click("Look for papers you may be missing")
     tables = [t.value for t in app.at.dataframe if "Cited by your papers" in t.value.columns]
