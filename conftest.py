@@ -1,16 +1,16 @@
 """Shared test tools: tiny PDFs, a pretend AI, and the app itself.
 
-The app tests run the real streamlit_app.py with Streamlit's AppTest. Only the
-two parts that need the internet are replaced: the AI model and the embedding
-model. No key, network or browser is needed.
+The app tests run the real streamlit_app.py with Streamlit's AppTest. Only what
+needs the internet is replaced: the AI, and the two models the app downloads. No
+key, network or browser is needed.
 """
 
+import importlib
 import json
 import os
 from pathlib import Path
 
 import dotenv
-import langchain_community.embeddings
 import langchain_openai
 import pytest
 import streamlit as st
@@ -19,6 +19,9 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from streamlit.testing.v1 import AppTest
+
+import embed
+import entail
 
 ROOT = Path(__file__).parent
 SETTINGS = (
@@ -122,6 +125,13 @@ class FakeAI(BaseChatModel):
         return ChatResult(generations=[ChatGeneration(message=message)])
 
 
+def word_judge(premise, statement):
+    """Stands in for the checker model: a statement follows from a sentence that
+    has all its longer words."""
+    words = {w.strip(".,").lower() for w in statement.split() if len(w) > 3}
+    return (0.99 if words <= {w.strip(".,").lower() for w in premise.split()} else 0.0), 0.0
+
+
 CALLS: list[dict] = []
 REPLY: dict = {}
 
@@ -188,10 +198,11 @@ class App:
 def app(monkeypatch):
     monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: False)
     monkeypatch.setattr(langchain_openai, "ChatOpenAI", FakeAI)
-    monkeypatch.setattr(
-        langchain_community.embeddings, "HuggingFaceEmbeddings",
-        lambda **k: DeterministicFakeEmbedding(size=16),
-    )
+    monkeypatch.setattr(embed, "load", lambda: DeterministicFakeEmbedding(size=16))
+    monkeypatch.setattr(entail, "load", lambda: word_judge)
+    # The app reloads its modules on every run, which would undo the lines above.
+    reload = importlib.reload
+    monkeypatch.setattr(importlib, "reload", lambda m: m if m in (embed, entail) else reload(m))
     for name in SETTINGS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("LLM_API_KEY", "shared-key")

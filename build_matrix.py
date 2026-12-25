@@ -11,7 +11,7 @@ Step 1 of the literature review RAG pipeline.
    If no LLM_API_KEY is set, falls back to simple heuristics.
 3. Writes the literature matrix to output/literature_matrix.csv.
 4. Splits the full texts and builds a FAISS vector store in ./vectorstore
-   using HuggingFaceEmbeddings, for retrieval-augmented chat.
+   (embed.py), for retrieval-augmented chat.
 
 Configuration: LLM_API_KEY, LLM_BASE_URL (default https://api.ilmu.ai/v1),
 LLM_MODEL (default ilmu-glm-5.3) from a .env file or the environment.
@@ -27,9 +27,10 @@ import pandas as pd
 from dotenv import load_dotenv
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.document_loaders import PyPDFLoader, TextLoader
-from langchain_community.embeddings import HuggingFaceEmbeddings
 from langchain_community.vectorstores import FAISS
 
+import embed
+import entail
 from budget import stop_reason
 from grounding import NOT_STATED, verify_extraction
 
@@ -60,7 +61,6 @@ FIELDS = [
 # summaries, checks and comparisons stay about the paper's content.
 CITATION_FIELDS = ["Volume", "Issue", "Pages", "DOI"]
 
-EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 200
 
@@ -302,13 +302,15 @@ def extract_fields_llm(
     page_count: int | None = None,
     page_texts: list[tuple[int, str]] | None = None,
     trusted: dict | None = None,
+    judge=None,
 ) -> dict:
     """Ask the LLM for the fields with a verbatim quote behind every
-    statement, then keep only what grounding.verify_extraction proves.
+    statement, then keep only what grounding.verify_extraction proves, or the
+    paper's own sentence where it can't prove the LLM's wording.
 
     page_texts are the real PDF pages [(1-based page, text)]; quotes are
     searched there. trusted holds the user's own library metadata (used
-    as-is). Adds "_evidence" and "_removed" keys for the app. Retries once
+    as-is). judge is the model that checks statements (entail.load()). Adds "_evidence" and "_removed" keys for the app. Retries once
     if the reply is not valid JSON; then falls back to heuristics. Errors
     another try can't fix (allowance used up, no credit, bad key) are raised.
     """
@@ -323,7 +325,9 @@ def extract_fields_llm(
             raw = _parse_json_object(str(response.content))
             if not isinstance(raw, dict):
                 raise ValueError("LLM reply is not a JSON object")
-            fields, evidence, removed = verify_extraction(raw, page_texts, trusted)
+            fields, evidence, removed = verify_extraction(
+                raw, page_texts, trusted, judge, quote_instead=True
+            )
             fields["DOI"] = normalise_doi(fields.get("DOI", ""))
             fields["_evidence"] = evidence
             fields["_removed"] = removed
@@ -386,8 +390,7 @@ def build_vectorstore(all_docs):
     chunks = splitter.split_documents(all_docs)
     print(f"Split documents into {len(chunks)} chunks for retrieval.")
 
-    embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL)
-    vectorstore = FAISS.from_documents(chunks, embeddings)
+    vectorstore = FAISS.from_documents(chunks, embed.load())
     vectorstore.save_local(str(VECTORSTORE_DIR))
     print(f"FAISS vector store saved to {VECTORSTORE_DIR}")
     return vectorstore
@@ -398,6 +401,7 @@ def build_vectorstore(all_docs):
 # ---------------------------------------------------------------------------
 def main():
     llm = get_llm()
+    judge = entail.load() if llm else None
     if llm:
         print(f"LLM extraction enabled: {llm.model_name}")
     else:
@@ -418,9 +422,9 @@ def main():
                     (int(doc.metadata["page"]) + 1, doc.page_content) for doc in docs
                 ]
                 paper_text = paper_text_with_pages(page_texts)
-                row = extract_fields_llm(llm, paper_text, page_texts=page_texts)
+                row = extract_fields_llm(llm, paper_text, page_texts=page_texts, judge=judge)
             else:
-                row = extract_fields_llm(llm, full_text)
+                row = extract_fields_llm(llm, full_text, judge=judge)
         else:
             print(f"Extracting fields from {path.name} (heuristics) ...")
             row = extract_fields_heuristic(full_text)

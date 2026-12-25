@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 import requests
 
+import entail
 from conftest import Paper
 
 SLEEP = Paper("Sleep and exam scores")
@@ -37,6 +38,28 @@ def test_upload_fills_the_matrix_and_the_chat_answers(app):
     app.ask("What did planning the week change?")
     answer = app.state.messages[-1]["content"]
     assert "8 points higher" in answer and "[No. 1]" in answer
+
+
+def test_a_wrong_summary_becomes_the_papers_own_sentence(app):
+    def reply(prompt):
+        said = SLEEP.extraction()
+        said["Results"][0]["claim"] = "Students who planned their week failed the final test."
+        return said
+
+    app.replies(reply).run().upload(SLEEP)
+    results = app.state.extra_rows[0]["Results"]
+    assert results.startswith("“") and SLEEP.said["Results"].rstrip(".") in results
+    assert "failed" not in results
+    assert "are the paper's own words" in app.text("caption")
+
+
+def test_without_the_checker_only_the_papers_own_sentences_are_shown(app, monkeypatch):
+    monkeypatch.setattr(entail, "load", lambda: None)
+    app.papers(SLEEP).run().upload(SLEEP)
+    results = app.state.extra_rows[0]["Results"]
+    assert results.startswith("“") and SLEEP.said["Results"].rstrip(".") in results
+    app.run()
+    assert "shows the papers' own sentences instead" in app.text("info")
 
 
 def test_every_call_uses_up_some_of_the_shared_allowance(app):

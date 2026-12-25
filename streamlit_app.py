@@ -63,14 +63,22 @@ import build_matrix
 import budget
 import checks
 import citations
+import embed
+import entail
 import grounding
 import ocr
+import onnx_models
 import saved_matrix
+import source_text
 
 # Streamlit Cloud reruns this file with new code after a deploy, but keeps the
 # old modules in memory, so names added to them raise ImportError. Reloading
-# them on every run keeps the files in step.
-importlib.reload(budget)  # build_matrix imports these two
+# them on every run keeps the files in step. Each comes after what it imports.
+importlib.reload(onnx_models)
+importlib.reload(embed)
+importlib.reload(entail)
+importlib.reload(source_text)
+importlib.reload(budget)
 importlib.reload(grounding)
 importlib.reload(build_matrix)
 importlib.reload(apa)
@@ -101,7 +109,6 @@ from build_matrix import (  # noqa: E402
 )
 from langchain_core.documents import Document
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_community.embeddings import HuggingFaceEmbeddings
 from langchain_community.vectorstores import FAISS
 from langchain_openai import ChatOpenAI
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -112,7 +119,6 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 PROJECT_ROOT = Path(__file__).parent
 VECTORSTORE_DIR = PROJECT_ROOT / "vectorstore"
 CSV_PATH = PROJECT_ROOT / "output" / "literature_matrix.csv"
-EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 
 DEFAULT_BASE_URL = "https://api.ilmu.ai/v1"
 DEFAULT_MODEL = "ilmu-glm-5.3"
@@ -190,17 +196,22 @@ def get_llm_config() -> dict:
     }
 
 
+def _version(module) -> str:
+    """Changes when a deploy changes the file, so what was built with the old
+    code is built again instead of being kept in the cache."""
+    return hashlib.sha1(Path(module.__file__).read_bytes()).hexdigest()
+
+
 @st.cache_resource(show_spinner=False)
-def _budget_store(limit_rm, price_in_rm, price_out_rm, shape):
+def _budget_store(limit_rm, price_in_rm, price_out_rm, version):
     """One spending counter for every visitor, kept while the app runs."""
-    del shape  # a changed class gets a fresh counter instead of a stale one
+    del version
     return budget.DailyBudget(limit_rm, price_in_rm, price_out_rm)
 
 
 def _shared_budget(cfg):
-    shape = tuple(n for n in dir(budget.DailyBudget) if not n.startswith("__"))
     return _budget_store(
-        cfg["daily_budget_rm"], cfg["price_in_rm"], cfg["price_out_rm"], shape
+        cfg["daily_budget_rm"], cfg["price_in_rm"], cfg["price_out_rm"], _version(budget)
     )
 
 
@@ -233,10 +244,42 @@ def _ai_stop(cfg) -> str | None:
     return None if st.session_state.ai_stop == "allowance" else st.session_state.ai_stop
 
 
-@st.cache_resource
+@st.cache_resource(show_spinner=False)
+def _load_embeddings(version):
+    del version
+    return embed.load()
+
+
 def get_embeddings():
-    """Load and cache the embedding model."""
-    return HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL)
+    """The model that finds passages, loaded once for all visitors."""
+    return _load_embeddings(_version(embed))
+
+
+@st.cache_resource(show_spinner=False)
+def _load_judge(version):
+    del version
+    judge = entail.load()
+    if judge is None:
+        raise RuntimeError("no model")  # errors aren't cached, so it is tried again
+    return judge
+
+
+def get_judge():
+    """The model that checks statements. Without it nothing counts as proven, so
+    the app shows only the papers' own sentences (and says so)."""
+    try:
+        judge = _load_judge(_version(entail))
+    except RuntimeError:
+        judge = None
+    st.session_state.checker_missing = judge is None
+    return judge or entail.unavailable
+
+
+def _passage_for_checks(source: str, page: int | None, text: str) -> str:
+    """A search passage cut at whole sentences, so a statement can't be proven by
+    half a sentence."""
+    pages = dict(st.session_state.page_texts.get(source, []))
+    return source_text.whole_sentences(pages.get(page, ""), text)
 
 
 @st.cache_resource
@@ -380,9 +423,14 @@ def answer_with_llm(
     answer = clean_text(response.content)
     if OFF_TOPIC_REPLY in answer:
         return OFF_TOPIC_REPLY, [], 0, 0, 0
-    label_texts = {f"E{i}": p["text"] for i, p in enumerate(passages, start=1)}
+    label_texts = {
+        f"E{i}": _passage_for_checks(p["source"], p["page"], p["text"])
+        for i, p in enumerate(passages, start=1)
+    }
     label_texts.update(summary_texts or {})
-    answer, unsupported = grounding.verify_answer(answer, label_texts, paper_count)
+    answer, unsupported = grounding.verify_answer(
+        answer, label_texts, paper_count, judge=get_judge(), quote_instead=True
+    )
     answer, uncited, removed = citations.resolve_citations(answer, id_map, paper_count)
     return answer, docs, uncited, removed, unsupported
 
@@ -664,6 +712,7 @@ def _process_uploads(items, cfg):
                         extraction_text,
                         page_count=page_count,
                         page_texts=page_texts,
+                        judge=get_judge(),
                     )
                 else:
                     fields = extract_fields_heuristic(full_text)
@@ -723,6 +772,9 @@ def _process_uploads(items, cfg):
                 chunks = splitter.split_documents(page_docs)
                 status.update(label=f"Indexing {name} for the chat...")
                 _add_to_session_index(chunks)
+                st.session_state.page_texts[name] = [
+                    (d.metadata["page"] + 1, d.page_content) for d in page_docs
+                ]
                 st.session_state.uploaded_chunks.extend(chunks)
                 st.session_state.extra_rows.append(row)
                 st.session_state.matrix_evidence[name] = evidence
@@ -1854,6 +1906,8 @@ def _init_state():
         "outline_result": None,
         "own_api_key": "",
         "ai_stop": None,
+        "page_texts": {},
+        "checker_missing": False,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -2080,6 +2134,12 @@ def _render_upload_controls(cfg):
     if stopped:
         ai_notice.warning(
             budget.stop_message(stopped, cfg["own_key"]), icon=":material/hourglass_empty:"
+        )
+    elif st.session_state.checker_missing:
+        ai_notice.info(
+            "The part that checks the AI's summaries could not be loaded, so the app "
+            "shows the papers' own sentences instead. Try again later for summaries.",
+            icon=":material/format_quote:",
         )
     _render_retry_controls(items)
     _render_saved_matrix_upload()
@@ -2640,11 +2700,16 @@ def _render_compare(cfg, df):
                     }
                 )
                 label_texts = _summary_texts(df, selected)
-                label_texts.update(
-                    {f"E{i}": p["text"] for i, p in enumerate(passages, start=1)}
-                )
+                label_texts.update({
+                    f"E{i}": _passage_for_checks(p["source"], p["page"], p["text"])
+                    for i, p in enumerate(passages, start=1)
+                })
                 notes, unsupported = grounding.verify_answer(
-                    clean_text(response.content), label_texts, len(df)
+                    clean_text(response.content),
+                    label_texts,
+                    len(df),
+                    judge=get_judge(),
+                    quote_instead=True,
                 )
                 notes, _, _ = citations.resolve_citations(notes, id_map, len(df))
             st.session_state.compare_result = {
@@ -2663,7 +2728,11 @@ def _render_compare(cfg, df):
                     {"papers": _paper_blocks(df, selected, FIELDS[1:])}
                 )
                 outline, unsupported = grounding.verify_answer(
-                    clean_text(response.content), _summary_texts(df, selected), len(df)
+                    clean_text(response.content),
+                    _summary_texts(df, selected),
+                    len(df),
+                    judge=get_judge(),
+                    quote_instead=True,
                 )
                 outline, _, _ = citations.resolve_citations(outline, {}, len(df))
             st.session_state.outline_result = {
@@ -2888,6 +2957,14 @@ def main():
             "matrix, BibTeX or your notes."
         )
         st.markdown(
+            "**Checked before you see it.** Every statement is compared with the "
+            "paper by a second, separate model and a set of rules. On 30 papers it "
+            "had never seen, that stopped almost 9 in 10 false test statements and "
+            "kept about 9 in 10 true ones, so still check what you cite. "
+            "[How this was measured](https://github.com/Downey112/"
+            "literature-review-rag/blob/main/benchmark/README.md)"
+        )
+        st.markdown(
             "Use your own papers: [follow the README setup]"
             "(https://github.com/Downey112/literature-review-rag)"
         )
@@ -2971,7 +3048,8 @@ def _render_chat(cfg, df):
     else:
         st.caption(
             "Answers use retrieved passages only. [No. 2, p. 5] means paper "
-            "No. 2, PDF page 5; the passages are listed under each answer."
+            "No. 2, PDF page 5; the passages are listed under each answer. "
+            "Sentences in “quotation marks” are the paper's own words."
         )
     if not cfg["api_key"]:
         st.info(
@@ -3295,6 +3373,7 @@ def _remove_paper(source: str):
     state.matrix_edits.pop(source, None)
     state.matrix_evidence.pop(source, None)
     state.removed_claims.pop(source, None)
+    state.page_texts.pop(source, None)
     file_id = state.file_ids_by_source.pop(source, None)
     if file_id is not None:
         state.uploaded_ids.discard(file_id)
@@ -3330,8 +3409,15 @@ def _render_matrix(df):
                 else:
                     st.markdown(str(value))
                 for item in found.get(field, []):
+                    if item.get("own_words"):
+                        continue  # the cell already is the quote
                     quote = str(item.get("quote", "")).replace("$", "\\$")
                     st.markdown(f"> {quote}  \n> — p. {item.get('page')}")
+        if any(item.get("own_words") for items in found.values() for item in items):
+            st.caption(
+                "Sentences in “quotation marks” are the paper's own words. The app "
+                "shows them when it could not confirm the AI's summary of them."
+            )
         removed_total = sum(
             n for fields in st.session_state.removed_claims.values() for n in fields.values()
         )
