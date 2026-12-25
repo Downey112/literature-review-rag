@@ -20,6 +20,9 @@ Configuration (any of these, checked in order):
        LLM_API_KEY = "..."
        LLM_BASE_URL = "https://api.ilmu.ai/v1"
        LLM_MODEL = "ilmu-glm-5.3"
+       DAILY_BUDGET_RM = "2"  # optional: daily limit for all visitors together
+       LLM_PRICE_IN_RM = "5.15"  # optional: price per 1M tokens, for that limit
+       LLM_PRICE_OUT_RM = "16.05"
        MENDELEY_CLIENT_ID = "..."
        MENDELEY_CLIENT_SECRET = "..."
        MENDELEY_REDIRECT_URI = "https://..."
@@ -57,6 +60,7 @@ import importlib
 
 import apa
 import build_matrix
+import budget
 import checks
 import citations
 import grounding
@@ -66,7 +70,8 @@ import saved_matrix
 # Streamlit Cloud reruns this file with new code after a deploy, but keeps the
 # old modules in memory, so names added to them raise ImportError. Reloading
 # them on every run keeps the files in step.
-importlib.reload(grounding)  # build_matrix imports it
+importlib.reload(budget)  # build_matrix imports these two
+importlib.reload(grounding)
 importlib.reload(build_matrix)
 importlib.reload(apa)
 importlib.reload(checks)
@@ -166,6 +171,14 @@ def get_llm_config() -> dict:
         "api_key": pick("LLM_API_KEY"),
         "base_url": pick("LLM_BASE_URL", DEFAULT_BASE_URL),
         "model": pick("LLM_MODEL", DEFAULT_MODEL),
+        "own_key": False,
+        "daily_budget_rm": budget.amount(
+            pick("DAILY_BUDGET_RM"), budget.DAILY_BUDGET_RM
+        ),
+        "price_in_rm": budget.amount(pick("LLM_PRICE_IN_RM"), budget.PRICE_IN_RM),
+        "price_out_rm": budget.amount(
+            pick("LLM_PRICE_OUT_RM"), budget.PRICE_OUT_RM
+        ),
         "mendeley_client_id": pick("MENDELEY_CLIENT_ID"),
         "mendeley_client_secret": pick("MENDELEY_CLIENT_SECRET"),
         "mendeley_redirect_uri": pick("MENDELEY_REDIRECT_URI"),
@@ -177,13 +190,47 @@ def get_llm_config() -> dict:
     }
 
 
+@st.cache_resource(show_spinner=False)
+def _budget_store(limit_rm, price_in_rm, price_out_rm, shape):
+    """One spending counter for every visitor, kept while the app runs."""
+    del shape  # a changed class gets a fresh counter instead of a stale one
+    return budget.DailyBudget(limit_rm, price_in_rm, price_out_rm)
+
+
+def _shared_budget(cfg):
+    shape = tuple(n for n in dir(budget.DailyBudget) if not n.startswith("__"))
+    return _budget_store(
+        cfg["daily_budget_rm"], cfg["price_in_rm"], cfg["price_out_rm"], shape
+    )
+
+
 def make_llm(cfg):
+    """The chat model. Calls on the app's own key count against the daily limit."""
     return ChatOpenAI(
         model=cfg["model"],
         temperature=0.0,
         api_key=cfg["api_key"],
         base_url=cfg["base_url"],
+        max_tokens=budget.MAX_OUTPUT_TOKENS,
+        # Each hidden retry may be billed but is counted only once.
+        max_retries=1,
+        callbacks=(
+            None if cfg["own_key"] else [budget.BudgetCallback(_shared_budget(cfg))]
+        ),
     )
+
+
+def _allowance_used_up(cfg) -> bool:
+    """True when the shared daily allowance applies here and is finished."""
+    return bool(cfg["api_key"]) and not cfg["own_key"] and _shared_budget(cfg).used_up()
+
+
+def _ai_stop(cfg) -> str | None:
+    """Why the AI can't be used right now (budget.stop_reason), or None."""
+    if _allowance_used_up(cfg):
+        return "allowance"
+    # The allowance is checked live above, so an old note can't outlive it.
+    return None if st.session_state.ai_stop == "allowance" else st.session_state.ai_stop
 
 
 @st.cache_resource
@@ -340,7 +387,7 @@ def answer_with_llm(
     return answer, docs, uncited, removed, unsupported
 
 
-def answer_retrieval_only(retriever, question: str):
+def answer_retrieval_only(retriever, question: str, reason: str = "No LLM API key is set"):
     """No-LLM fallback: return the most relevant passages verbatim."""
     docs = _diverse_docs(retriever.invoke(question), 4)
     passages = []
@@ -350,7 +397,7 @@ def answer_retrieval_only(retriever, question: str):
         source = PureWindowsPath(doc.metadata.get("source", "unknown")).name
         passages.append(f"**{i}. {source}**\n\n> {snippet}")
     header = (
-        "No LLM API key is set, so here are the most relevant passages "
+        f"{reason}, so here are the most relevant passages "
         "retrieved from the papers (retrieval-only mode):\n\n---\n\n"
     )
     return header + "\n\n---\n\n".join(passages), docs
@@ -477,6 +524,14 @@ def _combined_matrix(base_df):
     return combined[order + rest + tail]
 
 
+def _leave_for_later(file_id: str, name: str):
+    """Note a paper that could not be read because the AI has stopped."""
+    st.session_state.failed_uploads[file_id] = {"name": name, "reason": "ai_stopped"}
+    if file_id.startswith(("mendeley:", "zotero:")):
+        # These have no row under the uploader, so say it here.
+        st.toast(f"{name} was not added. Import it again later.", icon=":material/hourglass_empty:")
+
+
 def _process_uploads(items, cfg):
     """Extract matrix rows and chunks for plain PDF items not processed yet.
 
@@ -507,6 +562,7 @@ def _process_uploads(items, cfg):
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=CHUNK_SIZE, chunk_overlap=CHUNK_OVERLAP
     )
+    stopped = "allowance" if _allowance_used_up(cfg) else None
 
     for item in accepted:
         name = item["name"]
@@ -516,6 +572,10 @@ def _process_uploads(items, cfg):
 
         # Record the attempt so reruns don't reprocess a bad file.
         processed_ids.add(file_id)
+        if stopped:
+            # The AI can't read this one either, so keep it for Try again.
+            _leave_for_later(file_id, name)
+            continue
         try:
             with st.status(f"Reading {name}...") as status:
                 reader = PdfReader(io.BytesIO(item["data"]))
@@ -670,15 +730,22 @@ def _process_uploads(items, cfg):
                 st.session_state.file_ids_by_source[name] = file_id
                 status.update(label=f"Added {name}", state="complete")
             st.session_state.failed_uploads.pop(file_id, None)
+            st.session_state.ai_stop = None
             st.toast(f"Added {name}", icon=":material/check_circle:")
         except Exception as exc:  # noqa: BLE001
+            stopped = budget.stop_reason(exc)
+            if stopped:
+                st.session_state.ai_stop = stopped
+                _leave_for_later(file_id, name)
+                continue
             st.session_state.failed_uploads[file_id] = {"name": name, "reason": "error"}
             retry_hint = (
                 "Import it again to retry."
                 if file_id.startswith(("mendeley:", "zotero:"))
                 else "Use Try again below, or check that it is a readable PDF."
             )
-            st.error(f"Could not read {name}. {retry_hint} Details: {exc}")
+            details = budget.without_key(exc, cfg["api_key"])
+            st.error(f"Could not read {name}. {retry_hint} Details: {details}")
 
 
 def _add_to_session_index(chunks):
@@ -1785,6 +1852,8 @@ def _init_state():
         "zotero_items_cache": {},
         "compare_result": None,
         "outline_result": None,
+        "own_api_key": "",
+        "ai_stop": None,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -1974,6 +2043,7 @@ def _render_upload_controls(cfg):
     # Uploads are open to everyone (no password). MAX_SESSION_PDFS and the
     # 20 MB file limit still cap what one visitor can add.
     st.session_state.uploads_unlocked = True
+    ai_notice = st.empty()  # filled below, once this run's uploads are read
     uploaded_files = st.file_uploader(
         "Add your own PDFs",
         type=["pdf"],
@@ -2006,6 +2076,11 @@ def _render_upload_controls(cfg):
         )
     if items:
         _process_uploads(items, cfg)
+    stopped = _ai_stop(cfg)
+    if stopped:
+        ai_notice.warning(
+            budget.stop_message(stopped, cfg["own_key"]), icon=":material/hourglass_empty:"
+        )
     _render_retry_controls(items)
     _render_saved_matrix_upload()
 
@@ -2016,6 +2091,14 @@ def _render_upload_controls(cfg):
 # ---------------------------------------------------------------------------
 # Compare papers and draft a review outline (one LLM call each, on demand)
 # ---------------------------------------------------------------------------
+def _retry_waiting_papers():
+    """Read the papers again that were left out because the AI had stopped."""
+    for file_id, failure in list(st.session_state.failed_uploads.items()):
+        if failure["reason"] == "ai_stopped":
+            del st.session_state.failed_uploads[file_id]
+            st.session_state.processed_ids.discard(file_id)
+
+
 def _render_retry_controls(items):
     """Try again / Read with OCR for uploads that failed this session."""
     can_ocr = ocr.ocr_available()
@@ -2032,7 +2115,10 @@ def _render_retry_controls(items):
         offered_ocr = offered_ocr or show_ocr
         cols = st.columns([3, 1, 1] if show_ocr else [3, 1], vertical_alignment="center")
         with cols[0]:
-            reason = "no text found (scanned?)" if no_text else "could not be read"
+            reason = {
+                "no_text": "no text found (scanned?)",
+                "ai_stopped": "not added yet, the AI is not available",
+            }.get(failure["reason"], "could not be read")
             st.markdown(f"**{failure['name']}**: {reason}")
         with cols[1]:
             if st.button("Try again", key=f"retry_{file_id}", icon=":material/refresh:"):
@@ -2047,6 +2133,13 @@ def _render_retry_controls(items):
                     st.session_state.processed_ids.discard(file_id)
                     st.session_state.failed_uploads.pop(file_id, None)
                     st.rerun()
+    waiting = [
+        file_id for file_id in shown
+        if st.session_state.failed_uploads.get(file_id, {}).get("reason") == "ai_stopped"
+    ]
+    if len(waiting) > 1 and st.button("Try all again", icon=":material/refresh:"):
+        _retry_waiting_papers()
+        st.rerun()
     if offered_ocr:
         st.caption(
             f"OCR reads up to {ocr.OCR_MAX_PAGES} pages (the first and last ones) "
@@ -2462,6 +2555,15 @@ def _show_result(result, current_sources, file_name, label, excel_label=None):
             )
 
 
+def _show_ai_error(what: str, exc: Exception, cfg):
+    stopped = budget.stop_reason(exc)
+    if stopped:
+        st.session_state.ai_stop = stopped
+        st.warning(f"{what} {budget.stop_message(stopped, cfg['own_key'])}")
+    else:
+        st.error(f"{what} Try again. Details: {budget.without_key(exc, cfg['api_key'])}")
+
+
 def _render_compare(cfg, df):
     st.subheader("Compare papers and draft a review outline")
     if df.empty or "Source_file" not in df.columns:
@@ -2552,7 +2654,7 @@ def _render_compare(cfg, df):
                 "removed_unsupported": unsupported,
             }
         except Exception as exc:  # noqa: BLE001
-            st.error(f"Could not compare the papers. Try again. Details: {exc}")
+            _show_ai_error("Could not compare the papers.", exc, cfg)
 
     if outline_clicked:
         try:
@@ -2570,7 +2672,7 @@ def _render_compare(cfg, df):
                 "removed_unsupported": unsupported,
             }
         except Exception as exc:  # noqa: BLE001
-            st.error(f"Could not draft the outline. Try again. Details: {exc}")
+            _show_ai_error("Could not draft the outline.", exc, cfg)
 
     if st.session_state.compare_result:
         st.markdown("#### Comparison")
@@ -2652,6 +2754,64 @@ BACKGROUND_CSS = """
 """
 
 
+def _own_key_problem(base_url: str, key: str) -> str | None:
+    """Ask the AI provider (free of charge) if it accepts a key. None = yes."""
+    if not (key.isascii() and key.isprintable() and " " not in key):
+        return "That doesn't look like an API key. Copy it again, without spaces."
+    try:
+        reply = requests.get(
+            f"{base_url.rstrip('/')}/models",
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=15,
+        )
+    except requests.RequestException:
+        return "The AI service could not be reached to check the key. Try again soon."
+    if reply.status_code in (401, 403):
+        return "This key was not accepted. Copy it again, or create a new one."
+    if reply.status_code >= 400:
+        return "The AI service could not check the key. Try again soon."
+    return None
+
+
+def _use_own_key(key: str):
+    """Switch keys (empty = back to the shared one) and retry waiting papers."""
+    st.session_state.own_api_key = key
+    st.session_state.ai_stop = None
+    _retry_waiting_papers()
+
+
+def _render_allowance(cfg):
+    """Sidebar: today's shared AI allowance, or the visitor's own key."""
+    host = urlparse(cfg["base_url"]).hostname or "the AI service"
+    provider = "ILMU" if host == "ilmu.ai" or host.endswith(".ilmu.ai") else host
+    if cfg["own_key"]:
+        st.caption(f"Using your own {provider} key. The shared allowance is not touched.")
+        # A callback runs before the page does, so nothing uses the key after this.
+        st.button("Remove my key", icon=":material/key_off:", on_click=_use_own_key, args=("",))
+        return
+    if cfg["api_key"]:
+        left = _shared_budget(cfg).share_left()
+        st.progress(left, text=f"Shared AI allowance: {left:.0%} left today")
+        st.caption(
+            "Everyone using this app shares it. It starts again at midnight "
+            "(Malaysia time)."
+        )
+    with st.expander(f"Use your own {provider} key", icon=":material/key:"):
+        with st.form("own_key_form", clear_on_submit=True, border=False):
+            key = st.text_input(f"{provider} API key", type="password").strip()
+            submitted = st.form_submit_button("Use this key", width="stretch")
+        if submitted:
+            problem = _own_key_problem(cfg["base_url"], key) if key else "Paste a key first."
+            if problem:
+                st.error(problem)
+            else:
+                _use_own_key(key)
+                st.rerun()
+        st.caption(
+            f"Sent only to {host}, used only for this visit and never saved."
+        )
+
+
 def _inject_background_css():
     """Add the study-room background, coloured for the active theme."""
     theme = getattr(st.context.theme, "type", None) or "light"
@@ -2666,6 +2826,8 @@ def main():
     _inject_background_css()
     _init_state()
     cfg = get_llm_config()
+    if st.session_state.own_api_key:
+        cfg["api_key"], cfg["own_key"] = st.session_state.own_api_key, True
 
     # OAuth callback handling happens before upload controls render.
     _handle_mendeley_oauth(cfg)
@@ -2706,6 +2868,7 @@ def main():
             )
         else:
             st.badge("Retrieval-only", icon=":material/info:", color="orange")
+        _render_allowance(cfg)
 
         st.subheader("Papers in the corpus")
         if not df.empty and "Title" in df.columns:
@@ -2752,6 +2915,23 @@ def main():
         _render_compare(cfg, df)
     with ask_tab:
         _render_chat(cfg, df)
+
+
+def _reply_without_ai(stopped: str, cfg, retriever, question: str) -> dict:
+    """The AI can't answer now: say why, and still show matching passages."""
+    st.session_state.ai_stop = stopped
+    content, docs = budget.stop_message(stopped, cfg["own_key"]), []
+    if retriever is not None:
+        passages, docs = answer_retrieval_only(
+            retriever, question, "The AI can't answer right now"
+        )
+        content += f"\n\n{passages}"
+    return {
+        "role": "assistant",
+        "content": content,
+        "sources": _source_names(docs),
+        "evidence": _evidence_for_docs(docs),
+    }
 
 
 def _render_chat(cfg, df):
@@ -2844,6 +3024,7 @@ def _render_chat(cfg, df):
                         )
                     else:
                         answer, docs = answer_retrieval_only(retriever, question)
+                st.session_state.ai_stop = None
                 reply = {
                     "role": "assistant",
                     "content": answer,
@@ -2854,13 +3035,15 @@ def _render_chat(cfg, df):
                     "removed_unsupported": unsupported,
                 }
             except Exception as exc:  # noqa: BLE001
-                reply = {
+                stopped = budget.stop_reason(exc)
+                reply = _reply_without_ai(stopped, cfg, retriever, question) if stopped else {
                     "role": "assistant",
                     "content": (
                         "Could not search the papers. Check that the paper "
                         "index is valid and, if using an LLM, confirm "
                         "`LLM_API_KEY`, `LLM_BASE_URL` and `LLM_MODEL` in "
-                        f"Streamlit secrets. Details: {exc}"
+                        "Streamlit secrets. Details: "
+                        + budget.without_key(exc, cfg["api_key"])
                     ),
                     "sources": [],
                     "error": True,

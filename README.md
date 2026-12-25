@@ -84,6 +84,12 @@ Built with Streamlit, LangChain, FAISS, sentence-transformers
   you press the button; both download as Word (.docx).
 - **Open PDF uploads** — anyone can add PDFs, no password (up to 10 PDFs
   per browser session, 20 MB each; nothing is saved).
+- **Shared daily AI allowance** — all visitors together can spend up to
+  RM 2 a day on the app's AI key (about 20 papers), so open uploads can't
+  run up a bill. The sidebar shows how much is left. When it is used up,
+  nothing more is sent to the AI: papers wait with a "Try again" button and
+  the chat shows matching passages instead. A visitor can carry on with
+  their own API key, which stays in their browser session (`budget.py`).
 - **Connect Mendeley** — sign in with Mendeley,
   pick a folder and import papers that have a PDF attached (they share the
   10-PDF session limit). Title, authors, year and journal come from Mendeley.
@@ -112,6 +118,20 @@ LLM_MODEL=ilmu-glm-5.3
 ```
 
 Any OpenAI-compatible endpoint works; the defaults target the ILMU API.
+
+### Daily spending limit (optional settings)
+
+```
+DAILY_BUDGET_RM=2          # all visitors together, per day (0 = own keys only)
+LLM_PRICE_IN_RM=5.15       # RM per 1 million input tokens
+LLM_PRICE_OUT_RM=16.05     # RM per 1 million output tokens
+```
+
+The defaults are the ILMU prices for `ilmu-glm-5.3` read on 25 December 2026
+([price list](https://docs.ilmu.ai/docs/models/pricing.md)); change them if you use
+another model. Each call's likely cost is set aside before it is sent and replaced
+by the real cost from the reply. The count starts again at midnight (Malaysia
+time) and whenever the app restarts, so treat it as a brake, not as accounting.
 
 ### Connect Mendeley (optional)
 
@@ -188,6 +208,16 @@ live app in headless Chromium every 4 hours with `scripts/keep_awake.py`, clicks
 app doesn't load. It also re-enables itself each run so GitHub's 60-day inactivity
 rule doesn't switch the schedule off. Run it by hand from the Actions tab.
 
+## Tests
+
+```bash
+pip install pytest
+pytest
+```
+
+The tests need no key and no internet. `test_app.py` runs the real app with a
+pretend AI: it uploads small PDFs, asks questions and uses up the allowance.
+
 ## Project layout
 
 ```
@@ -197,6 +227,7 @@ rule doesn't switch the schedule off. Run it by hand from the Actions tab.
 ├── vectorstore/              # FAISS index from build_matrix.py (optional)
 ├── build_matrix.py           # extraction + CSV + vector store pipeline
 ├── grounding.py              # checks every statement against the PDF text
+├── budget.py                 # daily spending limit shared by all visitors
 ├── streamlit_app.py          # the website (matrix + chatbot)
 └── requirements.txt
 ```
