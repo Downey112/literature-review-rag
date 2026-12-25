@@ -14,6 +14,7 @@ import unicodedata
 
 from rapidfuzz import fuzz
 
+import malay
 from entail import bare_statement
 from own_columns import NOT_IN_PAPER
 from source_text import own_words, page_around, sentence_around
@@ -38,7 +39,7 @@ _NEGATIONS = {
     "rarely", "seldom", "hardly", "barely", "scarcely", "unlikely", "unclear",
     # exclusion: "children were excluded" must not become "children took part"
     "excluded", "exclude", "excludes", "excluding", "ineligible",
-}
+} | malay.NEGATIONS
 _MATH = re.compile(r"\$\$.*?\$\$|\$[^$\n]+\$|\\[A-Za-z]+")
 _READABLE_CITE = re.compile(r"\[(?:No\.\s*\d+[^\]]*|[^\[\]\n]+?\.(?:pdf|txt|docx?)[^\]]*)\]", re.I)
 _ANCHOR = re.compile(r"\b(?:vol|volume|issue|no|pp|pages?|article|issn)\b")
@@ -434,7 +435,7 @@ _STRONG = {
     # "similar" is not "identical"; "agreed" is not "unanimous"
     "identical", "identically", "unanimous", "unanimously", "flawless",
     "flawlessly",
-}
+} | malay.STRONG
 
 
 _NOT_FULLY = re.compile(
@@ -528,14 +529,14 @@ _HEDGES = {
     "proposed", "proposes", "plans", "planned", "intend", "intends",
     "intended", "scheduled", "supposed", "recommended", "pending",
     "aims", "aimed",
-}
+} | malay.HEDGES
 # Hedges that only limit how many/how often ("some", "usually") do not
 # stand in for a hedge on how sure the paper is ("may", "suggests").
 _QUANTITY_HEDGES = {
     "sometimes", "some", "often", "partly", "partially", "tend", "tends",
     "generally", "typically", "usually", "mostly", "mainly", "largely",
     "rarely", "occasionally", "frequently", "commonly", "normally",
-}
+} | malay.QUANTITY_HEDGES
 _CAUSAL = {
     "cause", "causes", "caused", "causing", "causal", "causally", "leads",
     "lead", "led", "results", "resulted", "result", "because", "produces",
@@ -543,16 +544,16 @@ _CAUSAL = {
     "prevents", "prevent", "prevented", "cures", "cure", "cured",
     "eliminates", "eliminated", "eliminate", "necessary", "essential",
     "due", "owing", "attributable",
-}
+} | malay.CAUSAL
 _EXPLICIT_CAUSAL = {
     "cause", "causes", "caused", "causing", "causal", "causally", "because",
     "due", "owing", "attributable",
-}
+} | malay.CAUSAL
 _CORRELATIONAL = {
     "followed", "coincided", "accompanied",
     "associated", "association", "correlated", "correlation", "correlates",
     "linked", "relationship", "related", "co-occurs", "co-occurred",
-}
+} | malay.CORRELATIONAL
 
 
 _EFFECT_VERBS = {
@@ -562,7 +563,7 @@ _EFFECT_VERBS = {
     "boosts", "boosted", "worsen", "worsens", "worsened", "decrease",
     "decreases", "decreased", "enhance", "enhances", "enhanced",
     "diminish", "diminishes", "diminished",
-}
+} | malay.EFFECT_VERBS
 
 
 # The same caution in other words: "is recommended" and "should", "aimed to test"
@@ -652,13 +653,14 @@ _SCOPE = re.compile(
 _ADVICE = re.compile(
     r"\b(?:should|must|ought to|needs? to|needs? for|needed|warranted|required|calls? for|"
     r"(?:is|are|it is) (?:an? )?(?:urgent |necessary |important |critical |essential |crucial )+"
-    r"(?:to|need))\b"
+    r"(?:to|need)|" + malay.ADVICE + r")\b"
 )
 _ADVICE_KEPT = re.compile(
     r"\b(?:should|must|ought|need\w*|warrant\w*|requir\w*|call\w* for|recommend\w*|advis\w*|"
     r"suggest\w*|urg\w+|necess\w+|importance|"
     r"(?:important|critical|essential|crucial) (?:to|that|for)|"
-    r"plan\w*|propos\w*|remain\w*|would|could|may|might|aims?|to be)\b"
+    r"plan\w*|propos\w*|remain\w*|would|could|may|might|aims?|to be|"
+    + malay.ADVICE + r")\b"
 )
 
 
@@ -1504,6 +1506,8 @@ def _vetoed(statement: str, source_text: str) -> bool:
         return bool(words)  # nothing in the source to compare the words with
     if (set(_WORD.findall(normalise(best))) & _NEAR_NEGATORS) and not has_negation(statement):
         return True  # "barely reduced" is not "reduced"
+    if malay.is_malay(best) and has_negation(best) != has_negation(statement):
+        return True  # the model reads "not" well in English only
     return not (
         all(rule(statement, best) for rule in (
             _verb_direction_ok, _roles_ok, _polarity_ok, _opposites_ok,

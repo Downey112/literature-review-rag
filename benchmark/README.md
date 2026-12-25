@@ -39,6 +39,15 @@ statement said "BERT", or began in the middle of a sentence. The new checker loo
 at the whole sentence and the one before it, and falls back on the paper's own
 words.
 
+### Malay
+
+The model learnt from English. On 20 Malay sentences (`malay.jsonl`) it let 6 of 20
+false versions through, all of the "caused", "maybe" and "not" kind, so
+`malay.py` adds the Malay words for these to the rules. Now all 20 are blocked. Of
+the 20 true rewordings 11 are shown as written and 9 as the paper's own sentence;
+none is lost. These sentences were written for this test, so it is a first check,
+not a measurement.
+
 On the 58 papers used for tuning, the checker keeps 94-97% of the true statements
 and blocks all 92 + 61 false ones. It also blocks all 216 trick sentences in
 `tricks.jsonl`, collected while improving the old rules.

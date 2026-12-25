@@ -83,6 +83,24 @@ def test_two_papers_can_not_be_mixed_up(claim, sources, judge):
     assert not supported(claim + ".", sources, judge=judge)
 
 
+def test_malay_papers_are_protected_too(judge):
+    with (run.HERE / "malay.jsonl").open(encoding="utf-8") as lines:
+        rows = [json.loads(line) for line in lines]
+    proven, wrong, lost = 0, [], []
+    for row in rows:
+        for said in (row["true"], row["false"]):
+            raw = {"Results": [{"claim": said, "quote": row["source"], "page": 1}]}
+            _, evidence, _ = verify_extraction(raw, [(1, row["source"])], judge=judge, quote_instead=True)
+            shown = evidence["Results"]
+            if not shown:
+                lost.append(said)
+            elif not shown[0].get("own_words"):
+                proven += said == row["true"]
+                wrong += [said] if said == row["false"] else []
+    assert not wrong and not lost
+    assert proven >= 10  # the others are shown as the paper's own sentence
+
+
 def test_every_trick_is_still_blocked(judge):
     with (run.HERE / "tricks.jsonl").open(encoding="utf-8") as lines:
         tricks = [json.loads(line) for line in lines]
