@@ -79,7 +79,7 @@ def rows_from_saved_matrix(
         field_columns.update({
             str(column).strip(): column
             for name, column in columns.items()
-            if name not in known and name and not name.startswith("unnamed:")
+            if name not in known and name and not re.fullmatch(r"unnamed: \d+", name)
         })
     source_column = columns.get("source_file")
     sources = set(existing_sources)

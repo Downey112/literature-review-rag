@@ -1857,10 +1857,15 @@ def verify_columns(
     raw: dict, names, page_texts: list[tuple[int, str]], judge=None, quote_instead: bool = False
 ) -> tuple[dict, dict, dict]:
     """The visitor's own columns, checked like the fixed ones."""
-    raw = raw if isinstance(raw, dict) else {}
+    raw = {str(k).strip().casefold(): v for k, v in raw.items()} if isinstance(raw, dict) else {}
     fields, evidence, removed = {}, {}, {}
     for name in names:
-        evidence[name], dropped = _proven_items(raw.get(name), page_texts, judge, quote_instead)
+        if name.casefold() not in raw:
+            fields[name], evidence[name] = "", []  # not answered, which isn't "not found"
+            continue
+        evidence[name], dropped = _proven_items(
+            raw[name.casefold()], page_texts, judge, quote_instead
+        )
         fields[name] = _cell(evidence[name], dropped, NOT_IN_PAPER)
         if dropped:
             removed[name] = dropped

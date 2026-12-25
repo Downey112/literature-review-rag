@@ -87,7 +87,7 @@ def matrix_to_docx(rows: list[dict], text_columns: list[str]) -> bytes:
         table.alignment = WD_TABLE_ALIGNMENT.CENTER
         table.autofit = False
         for cell, title in zip(table.rows[0].cells, titles):
-            _write(cell, title, bold=True)
+            _write(cell, _plain(title), bold=True)
             _shade(cell, "E7E6E1")
         _mark(table.rows[0], "w:tblHeader")
         for number, row in enumerate(rows, start=1):

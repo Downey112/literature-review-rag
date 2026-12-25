@@ -1932,6 +1932,7 @@ def _init_state():
         "checker_missing": False,
         "own_columns": [],
         "columns_to_add": [],
+        "columns_seen": [],
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -2122,14 +2123,23 @@ def _render_column_picker(cfg):
     # Columns of a saved matrix go into the box before it is drawn.
     waiting = st.session_state.columns_to_add
     if waiting:
-        st.session_state.own_columns_pick = [
-            *st.session_state.get("own_columns_pick", []), *waiting
-        ][: own_columns.MAX_OWN_COLUMNS]
+        everything = [*st.session_state.get("own_columns_pick", []), *waiting]
+        st.session_state.own_columns_pick = everything[: own_columns.MAX_OWN_COLUMNS]
+        hidden = everything[own_columns.MAX_OWN_COLUMNS :]
+        if hidden:
+            st.toast(
+                f"Only {own_columns.MAX_OWN_COLUMNS} extra columns fit. Hidden for now: "
+                f"{', '.join(hidden)}. Take one out to choose another.",
+                icon=":material/view_column:",
+            )
         st.session_state.columns_to_add = []
+    # Every name used so far stays in the list, so a hidden column can come back.
     chosen = st.session_state.get("own_columns_pick", [])
+    seen = st.session_state.columns_seen
+    seen.extend(name for name in [*chosen, *waiting] if name not in seen)
     picked = st.multiselect(
         "Extra columns (optional)",
-        list(dict.fromkeys([*own_columns.READY_MADE, *chosen])),
+        list(dict.fromkeys([*own_columns.READY_MADE, *seen])),
         max_selections=own_columns.MAX_OWN_COLUMNS,
         accept_new_options=True,
         placeholder="Choose, or type your own, for example Country",
@@ -2153,7 +2163,7 @@ def _render_column_picker(cfg):
         if st.button(
             f"Fill the new columns for {papers} already added",
             icon=":material/auto_fix_high:",
-            help="One AI call for each paper.",
+            help="One AI call for each paper, or two if the first reply can't be read.",
         ) and _fill_columns(cfg, to_fill):
             st.rerun()  # draw the page again without the button
 
@@ -2168,7 +2178,8 @@ def _papers_to_fill(names) -> dict[str, list[str]]:
         empty = [
             name
             for name in own_columns.for_the_ai(names)
-            if not str(edits.get(name) or row.get(name) or "").strip()
+            # A cell the visitor emptied by hand stays empty.
+            if name not in edits and not str(row.get(name) or "").strip()
         ]
         if empty and source in st.session_state.page_texts:
             todo[source] = empty
@@ -2321,13 +2332,19 @@ def _bring_back_columns(rows):
     if not rows:
         return
     fixed = [*FIELDS, *CITATION_FIELDS, "Source_file"]
-    for old in [name for name in rows[0] if name not in fixed]:
+    done = []
+    # Take all of them out first: a cleaned name may be another column's old one.
+    old_names = [name for name in rows[0] if name not in fixed]
+    texts = {old: [row.pop(old) for row in rows] for old in old_names}
+    for old, values in texts.items():
         names, _ = own_columns.usable([old], taken=[*fixed, "No."])
-        values = [row.pop(old) for row in rows]
+        if names and names[0] in done:
+            names = [f"{names[0]} {len(done) + 1}"]  # "A [b]" and "A b" in one file
         if not names:
             continue
         chosen = {n.casefold(): n for n in st.session_state.own_columns}
         name = chosen.get(names[0].casefold(), names[0])
+        done.append(names[0])
         for row, value in zip(rows, values):
             row[name] = value
         if name not in st.session_state.own_columns:

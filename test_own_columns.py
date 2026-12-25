@@ -5,6 +5,7 @@ import pytest
 
 import build_matrix
 from conftest import Paper
+from grounding import verify_columns
 from own_columns import MAX_OWN_COLUMNS, MY_NOTES, NOT_IN_PAPER, clean_name, prompt_lines, usable
 from test_app import ai_error
 from test_budget import FakeModel
@@ -17,7 +18,8 @@ SETTING = "This page describes the setting of the study and the people who took 
 # --- names and prompts ------------------------------------------------------
 @pytest.mark.parametrize(
     "typed,name",
-    [("  Country  of\nstudy ", "Country of study"), ('Cost {RM} | "total"', "Cost RM total"), ("x" * 99, "x" * 60)],
+    [("  Country  of\nstudy ", "Country of study"), ('Cost {RM} | "total"', "Cost RM total"), ("x" * 99, "x" * 60),
+     ("=SUM(A1:A9)", "SUM(A1:A9)"), ("_evidence", "evidence"), ("Study\x07design", "Study design")],
 )
 def test_typed_names_become_short_plain_titles(typed, name):
     assert clean_name(typed) == name
@@ -35,6 +37,14 @@ def test_the_ai_is_told_what_to_look_for_but_never_about_the_notes():
     assert "framework the study is based on" in lines
     assert "what the paper says about: Halal status" in lines
     assert MY_NOTES not in lines
+
+
+def test_a_column_the_ai_forgot_can_still_be_filled():
+    quote = "We surveyed 120 nurses in two public hospitals."
+    raw = {"sample": [{"claim": quote, "quote": quote, "page": 1}], "Theory": []}
+    cells, _, _ = verify_columns(raw, ["Sample", "Theory", "Country"], [(1, quote)])
+    assert cells["Sample"].startswith("We surveyed 120 nurses")
+    assert cells["Theory"] == NOT_IN_PAPER and cells["Country"] == ""
 
 
 def test_the_prompt_only_grows_when_there_are_columns():
@@ -56,7 +66,7 @@ def answers(papers, **own):
         said = next(p for p in papers if p.title in prompt).extraction()
         for name, sentence in own.items():
             if f'- "{name}"' in prompt:
-                said[name] = [{"claim": sentence, "quote": sentence, "page": 1}]
+                said[name] = sentence and [{"claim": sentence, "quote": sentence, "page": 1}]
         return said
     return reply
 
@@ -67,7 +77,7 @@ def choose(app, *names):
 
 
 def test_a_chosen_and_a_typed_column_are_filled_with_the_upload(app):
-    app.replies(answers([SLEEP], Theory=SETTING)).run()
+    app.replies(answers([SLEEP], **{"Theory": SETTING, "Halal status": []})).run()
     choose(app, "Theory", "Halal status").upload(SLEEP)
     row = app.state.extra_rows[0]
     assert row["Theory"].startswith(SETTING.rstrip(".")) and "(p. 1)" in row["Theory"]
@@ -111,6 +121,33 @@ def test_a_saved_matrix_brings_its_columns_back(app):
     assert app.state.own_columns == ["Theory", "Halal status"]
     assert app.state.extra_rows[0]["Theory"] == "TAM"
     assert not [b for b in app.at.button if "Fill the new" in b.label]  # its PDF isn't here
+
+
+def load_saved(app, columns):
+    saved = pd.DataFrame([{"No.": 1, "Title": "An older paper", "Results": "Fine.", **columns}])
+    box = next(b for b in app.run().at.file_uploader if "saved matrix" in b.label)
+    box.set_value(("matrix.csv", saved.to_csv(index=False).encode(), "text/csv"))
+    return app.run()
+
+
+def test_saved_columns_that_do_not_fit_can_be_chosen_later(app):
+    load_saved(app, {f"Topic {c}": c for c in "abcdefgh"})
+    assert app.state.own_columns == [f"Topic {c}" for c in "abcdef"]
+    choose(app, "Topic h")
+    assert app.state.own_columns == ["Topic h"] and app.state.extra_rows[0]["Topic h"] == "h"
+
+
+def test_two_saved_columns_never_overwrite_each_other(app):
+    load_saved(app, {"Study [design]": "one", "Study design": "two"})
+    row = app.state.extra_rows[0]
+    assert sorted(v for k, v in row.items() if k.startswith("Study")) == ["one", "two"]
+
+
+def test_a_cell_emptied_by_hand_is_not_filled_again(app):
+    app.replies(answers([SLEEP], Theory=SETTING)).run().upload(SLEEP)
+    app.at.session_state.matrix_edits = {SLEEP.file_name: {"Theory": ""}}
+    choose(app, "Theory")
+    assert not [b for b in app.at.button if "Fill the new" in b.label]
 
 
 def test_a_column_that_is_taken_away_keeps_its_text(app):

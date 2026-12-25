@@ -36,8 +36,10 @@ READY_MADE = {
 
 def clean_name(text) -> str:
     """A typed name as a column title: one short line without special signs."""
-    name = re.sub(r'["{}\[\]<>|\\`*#]', " ", str(text))
-    return " ".join(name.split())[:MAX_NAME_LENGTH].strip()
+    name = "".join(c if c.isprintable() else " " for c in str(text))
+    name = re.sub(r'["{}\[\]<>|\\`*#]', " ", name)
+    # No leading = + - @ (a formula in Excel) or _ (used inside the app).
+    return " ".join(name.split()).lstrip("=+-@_ ")[:MAX_NAME_LENGTH].strip()
 
 
 def usable(names, taken) -> tuple[list[str], list[str]]:
