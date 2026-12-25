@@ -1784,6 +1784,17 @@ def _negated_by_context(claim: str, quote: str, page_texts, page) -> bool:
     return has_negation(before) and has_negation(claim) == has_negation(quote)
 
 
+def follows_in_context(claim: str, sentence: str, before: str, judge) -> bool:
+    """Does the claim follow from the sentence? If it names what the sentence calls
+    "it", the sentence before tells; that one can explain the claim but never
+    prove it."""
+    premises = [sentence]
+    words = content_words(claim)
+    if before and len(words & content_words(sentence)) >= len(words) / 2:
+        premises.append(f"{before} {sentence}")
+    return _follows(claim, premises, [sentence], judge)
+
+
 def _claim_ok(claim: str, quote: str, page_texts, page: int, judge) -> bool:
     if _negated_by_context(claim, quote, page_texts, page):
         return False
@@ -1799,14 +1810,8 @@ def _claim_ok(claim: str, quote: str, page_texts, page: int, judge) -> bool:
     if around is None:
         return supported(claim, [quote], judge=judge)
     # Always the whole sentence: "aspirin reduces mortality" may go on with
-    # "remains untested". If the claim names what the sentence calls "it", the
-    # sentence before tells; that one can explain the claim but never prove it.
-    sentence, before = around
-    premises = [sentence]
-    words = content_words(claim)
-    if before and len(words & content_words(sentence)) >= len(words) / 2:
-        premises.append(f"{before} {sentence}")
-    return _follows(claim, premises, [sentence], judge)
+    # "remains untested".
+    return follows_in_context(claim, around[0], around[1], judge)
 
 
 def _proven_items(value, page_texts, judge, quote_instead: bool) -> tuple[list[dict], int]:
