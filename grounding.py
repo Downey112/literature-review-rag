@@ -15,6 +15,7 @@ import unicodedata
 from rapidfuzz import fuzz
 
 from entail import bare_statement
+from own_columns import NOT_IN_PAPER
 from source_text import own_words, page_around, sentence_around
 
 SUMMARY_FIELDS = ("Methodology", "Results", "Limitations", "Research Gap")
@@ -1804,6 +1805,73 @@ def _claim_ok(claim: str, quote: str, page_texts, page: int, judge) -> bool:
     return _follows(claim, premises, [sentence], judge)
 
 
+def _proven_items(value, page_texts, judge, quote_instead: bool) -> tuple[list[dict], int]:
+    """(entries to show for one column, number left out)."""
+    items = value if isinstance(value, list) else ([value] if isinstance(value, (str, dict)) and value else [])
+    kept, dropped, seen = [], 0, set()
+    for item in items:
+        if len(kept) >= MAX_CLAIMS:
+            break  # over the cap: not shown, but not "unproven" either
+        if not isinstance(item, dict):
+            dropped += 1
+            continue
+        claim, quote, page = item.get("claim"), item.get("quote"), item.get("page")
+        if not isinstance(claim, str) or not isinstance(quote, str) or not claim.strip():
+            dropped += 1
+            continue
+        hint = page if type(page) is int and page > 0 else None
+        found = find_quote(quote, page_texts, hint)
+        entry = {"claim": claim.strip(), "quote": quote.strip(), "page": found}
+        if found is None or not _claim_ok(claim, quote, page_texts, found, judge):
+            words = None
+            if quote_instead and found is not None:
+                words = own_words(page_around(page_texts, found, quote), quote)
+            if words is None:
+                dropped += 1
+                continue
+            entry.update(claim=f"“{words}”", quote=words, own_words=True)
+        key = normalise(entry["claim"])
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append(entry)
+    return kept, dropped
+
+
+def _cell(kept: list[dict], dropped: int, when_empty: str) -> str:
+    """The matrix cell: every statement with its page."""
+    if kept:
+        parts = []
+        for entry in kept:
+            claim = re.sub(r"\.”$", "”", entry["claim"].rstrip())
+            stop = claim[-1] if claim[-1] in ".!?" else "."
+            claim = claim[:-1] if claim[-1] in ".!?" else claim
+            parts.append(f"{claim} (p. {entry['page']}){stop}")
+        return " ".join(parts)
+    # If something was claimed but couldn't be proven, don't say the authors
+    # are silent.
+    return NOT_VERIFIED if dropped else when_empty
+
+
+def verify_columns(
+    raw: dict, names, page_texts: list[tuple[int, str]], judge=None, quote_instead: bool = False
+) -> tuple[dict, dict, dict]:
+    """The visitor's own columns, checked like the fixed ones."""
+    raw = {str(k).strip().casefold(): v for k, v in raw.items()} if isinstance(raw, dict) else {}
+    fields, evidence, removed = {}, {}, {}
+    for name in names:
+        if name.casefold() not in raw:
+            fields[name], evidence[name] = "", []  # not answered, which isn't "not found"
+            continue
+        evidence[name], dropped = _proven_items(
+            raw[name.casefold()], page_texts, judge, quote_instead
+        )
+        fields[name] = _cell(evidence[name], dropped, NOT_IN_PAPER)
+        if dropped:
+            removed[name] = dropped
+    return fields, evidence, removed
+
+
 def verify_extraction(
     raw: dict,
     page_texts: list[tuple[int, str]],
@@ -1822,52 +1890,11 @@ def verify_extraction(
     fields = _metadata(raw, page_texts)
     evidence, removed = {}, {}
     for field in SUMMARY_FIELDS:
-        value = raw.get(field)
-        items = value if isinstance(value, list) else ([value] if isinstance(value, (str, dict)) and value else [])
-        kept, dropped, seen = [], 0, set()
-        for item in items:
-            if len(kept) >= MAX_CLAIMS:
-                break  # over the cap: not shown, but not "unproven" either
-            if not isinstance(item, dict):
-                dropped += 1
-                continue
-            claim, quote, page = item.get("claim"), item.get("quote"), item.get("page")
-            if not isinstance(claim, str) or not isinstance(quote, str) or not claim.strip():
-                dropped += 1
-                continue
-            hint = page if type(page) is int and page > 0 else None
-            found = find_quote(quote, page_texts, hint)
-            entry = {"claim": claim.strip(), "quote": quote.strip(), "page": found}
-            if found is None or not _claim_ok(claim, quote, page_texts, found, judge):
-                words = None
-                if quote_instead and found is not None:
-                    words = own_words(page_around(page_texts, found, quote), quote)
-                if words is None:
-                    dropped += 1
-                    continue
-                entry.update(claim=f"“{words}”", quote=words, own_words=True)
-            key = normalise(entry["claim"])
-            if key in seen:
-                continue
-            seen.add(key)
-            kept.append(entry)
-        evidence[field] = kept
+        evidence[field], dropped = _proven_items(raw.get(field), page_texts, judge, quote_instead)
+        when_empty = NOT_FOUND if field in ("Methodology", "Results") else NOT_STATED
+        fields[field] = _cell(evidence[field], dropped, when_empty)
         if dropped:
             removed[field] = dropped
-        if kept:
-            parts = []
-            for entry in kept:
-                claim = re.sub(r"\.”$", "”", entry["claim"].rstrip())
-                stop = claim[-1] if claim[-1] in ".!?" else "."
-                claim = claim[:-1] if claim[-1] in ".!?" else claim
-                parts.append(f"{claim} (p. {entry['page']}){stop}")
-            fields[field] = " ".join(parts)
-        elif dropped:
-            # Something was claimed but couldn't be proven: don't say the
-            # authors are silent.
-            fields[field] = NOT_VERIFIED
-        else:
-            fields[field] = NOT_FOUND if field in ("Methodology", "Results") else NOT_STATED
     for field, value in (trusted or {}).items():
         if field in METADATA_FIELDS and value is not None and str(value).strip():
             fields[field] = str(value).strip()

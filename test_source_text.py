@@ -56,6 +56,13 @@ def test_very_long_sentences_and_tables_are_not_shown():
     assert own_words("base 6 512 2048 8 64 64 0.1 0.1 100K 4.92 25.8 65.", "512 2048 8 64 64") is None
 
 
+def test_captions_are_not_shown_as_findings():
+    text = "It is known. Table A1. Variance Inflation Factor of all the variables (VIF). We used it."
+    assert own_words(text, "Variance Inflation Factor of all the variables") is None
+    text = "The scores are shown in Table 3. The model reached the best score of all."
+    assert own_words(text, "reached the best score") == "The model reached the best score of all."
+
+
 def test_a_short_line_above_a_capital_letter_is_not_a_heading():
     text = "We found no evidence that\nAspirin reduced mortality in older patients."
     assert own_words(text, "Aspirin reduced mortality in older patients.").startswith("We found no evidence")

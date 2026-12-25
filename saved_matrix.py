@@ -55,8 +55,11 @@ def rows_from_saved_matrix(
     existing_sources: set,
     existing_titles: set,
     max_rows: int = MAX_SAVED_ROWS,
+    keep_other_columns: bool = False,
 ) -> tuple[list[dict], list[str]]:
-    """-> (rows with exactly fields + Source_file, plain-English messages)."""
+    """-> (rows with exactly fields + Source_file, plain-English messages).
+    With keep_other_columns the rows also hold the file's other columns, which
+    are the ones the visitor added."""
     extension = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     if extension not in {".csv", ".xlsx"}:
         return [], ["Use a CSV or Excel file downloaded from this app."]
@@ -71,6 +74,13 @@ def rows_from_saved_matrix(
         return [], ["This file has no Title column, so it doesn't look like a matrix from this app."]
 
     field_columns = {field: columns.get(field.strip().lower()) for field in fields}
+    if keep_other_columns:
+        known = {field.strip().lower() for field in fields} | {"no.", "source_file"}
+        field_columns.update({
+            str(column).strip(): column
+            for name, column in columns.items()
+            if name not in known and name and not re.fullmatch(r"unnamed: \d+", name)
+        })
     source_column = columns.get("source_file")
     sources = set(existing_sources)
     titles = {_normalise_title(title) for title in existing_titles}
