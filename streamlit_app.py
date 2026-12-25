@@ -61,45 +61,38 @@ from dotenv import load_dotenv
 from pypdf import PdfReader
 
 import importlib
+import sys
 
-import apa
-import build_matrix
-import budget
-import checks
-import citations
-import draft_check
-import embed
-import entail
-import grounding
-import matrix_docx
-import ocr
-import onnx_models
-import own_columns
-import page_images
-import paper_facts
-import saved_matrix
-import source_text
+# Streamlit Cloud runs a new version of this file inside the old process, where
+# Python still holds the old modules. So every module is loaded again on each run,
+# and each one after those it imports: a new module that asks an old one for a new
+# name would crash the live app. test_deploy.py checks this list.
+APP_MODULES = (
+    "onnx_models", "embed", "entail", "source_text", "own_columns", "malay", "budget",
+    "grounding", "build_matrix", "draft_check", "apa", "matrix_docx", "checks",
+    "citations", "ocr", "page_images", "paper_facts", "saved_matrix",
+)
+for _name in APP_MODULES:
+    if _name in sys.modules:
+        importlib.reload(sys.modules[_name])
+    else:
+        importlib.import_module(_name)
 
-# Streamlit Cloud reruns this file with new code after a deploy, but keeps the
-# old modules in memory, so names added to them raise ImportError. Reloading
-# them on every run keeps the files in step. Each comes after what it imports.
-importlib.reload(onnx_models)
-importlib.reload(embed)
-importlib.reload(entail)
-importlib.reload(source_text)
-importlib.reload(own_columns)
-importlib.reload(budget)
-importlib.reload(grounding)
-importlib.reload(build_matrix)
-importlib.reload(draft_check)
-importlib.reload(apa)
-importlib.reload(matrix_docx)
-importlib.reload(checks)
-importlib.reload(citations)
-importlib.reload(ocr)
-importlib.reload(page_images)
-importlib.reload(paper_facts)
-importlib.reload(saved_matrix)
+import budget  # noqa: E402
+import build_matrix  # noqa: E402, F401
+import checks  # noqa: E402
+import citations  # noqa: E402
+import draft_check  # noqa: E402
+import embed  # noqa: E402
+import entail  # noqa: E402
+import grounding  # noqa: E402
+import matrix_docx  # noqa: E402
+import ocr  # noqa: E402
+import own_columns  # noqa: E402
+import page_images  # noqa: E402
+import paper_facts  # noqa: E402
+import saved_matrix  # noqa: E402
+import source_text  # noqa: E402
 
 from apa import (  # noqa: E402
     _apa_author,
