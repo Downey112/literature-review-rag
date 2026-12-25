@@ -12,6 +12,7 @@ The website: a Streamlit app for a literature review matrix + RAG chatbot.
 - Accepts PDFs from a Zotero library after the user signs in with Zotero or
   pastes a read-only API key; the key is kept for the browser session only.
 - Compares selected papers and drafts a literature-review outline.
+- Checks a visitor's own draft against the papers it cites, without any AI call.
 - Lets users choose extra matrix columns, fix cells, remove papers, and
   download the matrix as Word, CSV, Excel and BibTeX, and the chat, comparison
   and outline as Word (.docx).
@@ -50,6 +51,7 @@ import time
 from urllib.parse import urlencode, urljoin, urlparse
 
 import ftfy
+import numpy as np
 import pandas as pd
 import requests
 import streamlit as st
@@ -65,6 +67,7 @@ import build_matrix
 import budget
 import checks
 import citations
+import draft_check
 import embed
 import entail
 import grounding
@@ -88,6 +91,7 @@ importlib.reload(own_columns)
 importlib.reload(budget)
 importlib.reload(grounding)
 importlib.reload(build_matrix)
+importlib.reload(draft_check)
 importlib.reload(apa)
 importlib.reload(matrix_docx)
 importlib.reload(checks)
@@ -98,6 +102,7 @@ importlib.reload(paper_facts)
 importlib.reload(saved_matrix)
 
 from apa import (  # noqa: E402
+    _apa_author,
     _apa_in_text,
     _apa_sorted_rows,
     _apa_to_docx,
@@ -1957,6 +1962,8 @@ def _init_state():
         "page_texts": {},
         "page_images": {},
         "missing_papers": None,
+        "paper_index": {},
+        "draft_result": None,
         "checker_missing": False,
         "own_columns": [],
         "columns_to_add": [],
@@ -3173,11 +3180,12 @@ def main():
             "[CC BY 2.0](https://creativecommons.org/licenses/by/2.0/)"
         )
 
-    ask_tab, read_tab, compare_tab = st.tabs(
+    ask_tab, read_tab, compare_tab, draft_tab = st.tabs(
         [
             ":material/forum: Ask the papers",
             ":material/table_view: Read the papers",
             ":material/compare_arrows: Compare & outline",
+            ":material/fact_check: Check my draft",
         ],
         # A stable key keeps the open tab across reruns (cell edits, removals).
         key="main_tabs",
@@ -3188,6 +3196,8 @@ def main():
         _render_matrix(df, cfg)
     with compare_tab:
         _render_compare(cfg, df)
+    with draft_tab:
+        _render_draft_check(df)
     with ask_tab:
         _render_chat(cfg, df)
 
@@ -3207,6 +3217,131 @@ def _reply_without_ai(stopped: str, cfg, retriever, question: str) -> dict:
         "sources": _source_names(docs),
         "evidence": _evidence_for_docs(docs),
     }
+
+
+def _paper_for_draft(number: int, row) -> draft_check.Paper:
+    """A paper with its sentences and their vectors, made once per session."""
+    source = str(row.get("Source_file", ""))
+    index = st.session_state.paper_index
+    if source not in index and source in st.session_state.page_texts:
+        sentences = draft_check.paper_sentences(st.session_state.page_texts[source])
+        vectors = get_embeddings().embed_documents([text for _, text in sentences])
+        index[source] = (sentences, np.array(vectors, dtype="float32"))
+    sentences, vectors = index.get(source, ([], None))
+    names = [_apa_author(name).split(",", 1)[0] for name in _split_authors(_known_value(row, "Authors"))]
+    return draft_check.Paper(
+        number, names, _format_year(row.get("Year")), _known_value(row, "Title"), sentences, vectors
+    )
+
+
+# verdict -> (heading, icon), in the order a writer should look at them
+DRAFT_VERDICTS = {
+    "different": ("The paper says something else", ":material/error:"),
+    "not_found": ("Not confirmed: check these yourself", ":material/help:"),
+    "not_here": ("Cited, but not in your matrix", ":material/library_add:"),
+    "no_text": ("Only the matrix is here, not the PDF", ":material/upload_file:"),
+    "no_source": ("No source given", ":material/link_off:"),
+    "found": ("Found in the paper", ":material/check_circle:"),
+}
+
+
+def _draft_line(finding, papers) -> str:
+    """One finding as Markdown: the sentence, then what the paper says."""
+    line = f"- {_as_text(finding.sentence)}"
+    if finding.verdict == "not_here":
+        return f"{line}\n  - Missing: {_as_text(finding.cited)}"
+    if finding.paper is None or not finding.words:
+        return line
+    paper = papers[finding.paper]
+    label = {"found": "In the paper", "different": "The paper says"}.get(finding.verdict, "Closest sentence")
+    line += f"\n  - {label} (No. {finding.paper}, p. {finding.page}): “{_as_text(finding.words)}”"
+    if finding.verdict != "found":
+        absent = draft_check.numbers_not_in_paper(finding.sentence, paper)
+        if absent:
+            noun = "This number is" if len(absent) == 1 else "These numbers are"
+            line += f"\n  - {noun} nowhere in the paper: {_as_text(', '.join(absent))}"
+    return line
+
+
+def _render_draft_check(df):
+    st.subheader("Check my draft")
+    st.caption(
+        "Paste part of your literature review. Every sentence that cites one of your "
+        "papers, like (Chong et al., 2023) or [2], is compared with that paper's text. "
+        "This happens inside the app: no AI service sees your text and nothing is saved."
+    )
+    if df.empty or not st.session_state.page_texts:
+        st.info("Add the PDFs you cite first. Then paste your text here.")
+        return
+    text = st.text_area(
+        "Your text",
+        height=220,
+        max_chars=draft_check.MAX_CHARACTERS,
+        key="draft_text",
+        placeholder="Planning the week was linked to better scores (Rahman et al., 2024). ...",
+    )
+    if st.button("Check my draft", icon=":material/fact_check:", disabled=not text.strip()):
+        judge = get_judge()
+        if st.session_state.checker_missing:
+            st.warning("The checker could not be loaded. Try again in a few minutes.")
+            return
+        with st.spinner("Reading the papers..."):
+            papers = {
+                number: _paper_for_draft(number, row)
+                for number, (_, row) in enumerate(df.iterrows(), start=1)
+            }
+        bar = st.progress(0.0, text="Comparing your sentences...")
+        findings = draft_check.check_draft(
+            text, list(papers.values()), get_embeddings(), judge, progress=bar.progress
+        )
+        bar.empty()
+        lines = {verdict: [] for verdict in DRAFT_VERDICTS}
+        for finding in findings:
+            lines[finding.verdict].append(_draft_line(finding, papers))
+        st.session_state.draft_result = {"text": text, "lines": lines}
+
+    result = st.session_state.draft_result
+    if not result:
+        return
+    if result["text"] != text:
+        st.caption("You changed the text. Press the button again for a new check.")
+    lines = result["lines"]
+    checked = sum(len(lines[v]) for v in ("found", "different", "not_found"))
+    if not checked:
+        st.info(
+            "No sentence cites a paper of your matrix. The app looks for the first author's "
+            "surname and the year, like (Chong et al., 2023), or the paper's number, like [2]."
+        )
+    else:
+        st.markdown(
+            f"**{len(lines['found'])} of {checked}** cited sentences were found in the papers."
+        )
+    for verdict, (heading, icon) in DRAFT_VERDICTS.items():
+        if not lines[verdict]:
+            continue
+        with st.expander(
+            f"{heading} ({len(lines[verdict])})", icon=icon, expanded=verdict in ("different", "not_found")
+        ):
+            st.markdown("\n".join(lines[verdict]))
+    st.caption(
+        "“Not confirmed” doesn't mean wrong: the app looks for one or two sentences that "
+        "say it, so a summary of a whole section is often not confirmed. And “found” "
+        "can be mistaken. You are the one who has read the paper."
+    )
+    st.download_button(
+        "Download this check as Word",
+        data=_markdown_to_docx(
+            "\n\n".join(
+                f"#### {heading}\n" + "\n".join(lines[v])
+                for v, (heading, _) in DRAFT_VERDICTS.items() if lines[v]
+            ).replace("\\", ""),
+            title="Draft check",
+        ),
+        file_name="draft_check.docx",
+        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        icon=":material/description:",
+        on_click="ignore",
+    )
 
 
 def _render_chat(cfg, df):
@@ -3574,6 +3709,7 @@ def _remove_paper(source: str):
     state.removed_claims.pop(source, None)
     state.page_texts.pop(source, None)
     state.page_images.pop(source, None)
+    state.paper_index.pop(source, None)
     file_id = state.file_ids_by_source.pop(source, None)
     if file_id is not None:
         state.uploaded_ids.discard(file_id)

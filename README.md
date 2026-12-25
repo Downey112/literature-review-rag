@@ -68,6 +68,13 @@ OpenAI-compatible LLM
   are kept only if they are printed in the paper's header. A "Check these
   results" box still flags very high scores (98% and above) and results with
   no numbers (`checks.py`).
+- **Check my draft** — paste part of your own literature review. Every sentence
+  that cites a paper of your matrix, like (Chong et al., 2023) or [2], is
+  compared with that paper: found (with the sentence and page), the paper says
+  something else, not confirmed, or not in your matrix. It runs inside the app,
+  so there is no AI call and nobody sees your text (`draft_check.py`). In a try
+  with three full papers it found 29 of 36 true sentences and none of 12 false
+  ones.
 - **Malay papers** — get the same protection as English ones (`malay.py`).
   You can ask in Malay about any paper; answers are in the language of the
   paper, because a translation could not be checked against it.
@@ -271,6 +278,7 @@ pretend AI: it uploads small PDFs, asks questions and uses up the allowance.
 ├── budget.py                 # daily spending limit shared by all visitors
 ├── own_columns.py            # the columns a visitor adds
 ├── page_images.py            # PDF pages with the quotes marked
+├── draft_check.py            # compares a visitor's own text with the papers
 ├── paper_facts.py            # retractions (Crossref) and shared references (OpenAlex)
 ├── matrix_docx.py            # the matrix as a Word table
 ├── streamlit_app.py          # the website (matrix + chatbot)
