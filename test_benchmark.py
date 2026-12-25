@@ -6,6 +6,7 @@ change pass. Raise the numbers when the checker gets better.
 """
 
 import json
+import os
 import sys
 
 import pytest
@@ -24,6 +25,8 @@ RULES_ONLY = {"matrix": (0.74, 0.70), "chat": (0.70, 0.70)}
 @pytest.fixture(scope="module")
 def judge():
     model = entail.load()
+    if model is None and os.environ.get("CI"):
+        pytest.fail("the checker model must load here: these are the tests that matter")
     if model is None:
         pytest.skip("the checker model could not be downloaded here")
     return model

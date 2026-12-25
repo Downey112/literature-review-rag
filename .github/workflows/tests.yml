@@ -28,5 +28,7 @@ jobs:
         with:
           path: ~/.cache/huggingface
           key: models-${{ hashFiles('entail.py', 'embed.py') }}
+      - name: Load both models the way the app does
+        run: python -c "import embed, entail; embed.load(); assert entail.load(), 'the checker model did not load'"
       - name: Test
         run: python -m pytest -q -n auto
