@@ -1,7 +1,0 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>Export compatibility</title><style>body{font:16px/1.5 system-ui;max-width:950px;margin:32px auto;padding:16px}pre{white-space:pre-wrap;overflow-wrap:anywhere}button{min-height:44px}</style></head><body><h1>Word, Excel and saved-matrix checks</h1><p id="state" role="status">Starting</p><pre id="result"></pre><script>
-if(location.protocol==='file:'){
-  document.getElementById('state').textContent='Needs local server. From the project folder run: python -m http.server 8774 --bind 127.0.0.1';
-  document.getElementById('result').textContent='Then open http://127.0.0.1:8774/web/spike/exports.html';
-}else{
-window.exportResult={status:'loading'};const worker=new Worker('./export-worker.js');worker.onmessage=({data})=>{if(data.progress){document.getElementById('state').textContent=data.stage;console.log(data.stage);return;}window.exportResult=data;document.getElementById('state').textContent=data.status;document.getElementById('result').textContent=JSON.stringify(data,null,2);worker.terminate();};worker.onerror=e=>{window.exportResult={status:'failure',success:false,error:e.message};document.getElementById('state').textContent=e.message;};worker.postMessage({});
-}</script></body></html>
