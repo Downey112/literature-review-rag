@@ -16,9 +16,12 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
-APP_URL = os.environ.get("APP_URL", "https://luqman-literature-review-rag.streamlit.app/")
+APP_URL = os.environ.get("APP_URL", "https://luqman-literature-review-rag.streamlit.app/?selftest=1")
 FRAME_URL_MARKER = "/~/+/"
 READY_TEXT = "Ask the papers"
+SELF_TEST = "Self-test:"
+SELF_TEST_OK = "search and statement checker are ready"
+SELF_TEST_WAIT_S = 180  # the first one after a restart downloads two models
 WAKE_BUTTON = re.compile(r"get this app back up", re.IGNORECASE)
 BOOT_WAIT_S = 300   # a cold start after sleep can take a few minutes
 STAY_S = 20         # keep the session open so it counts as a visit
@@ -51,6 +54,21 @@ def report_errors(frame) -> None:
     crashes = frame.locator(ERROR_BOX)
     if crashes.count():
         raise RuntimeError(f"The app shows an error: {short_text(crashes.first)}")
+
+
+def check_self_test(frame) -> None:
+    """Fail if the app says one of its two small models doesn't work."""
+    deadline = time.monotonic() + SELF_TEST_WAIT_S
+    while time.monotonic() < deadline:
+        text = frame.locator("body").inner_text(timeout=3_000)
+        if SELF_TEST in text:
+            line = next(row for row in text.splitlines() if SELF_TEST in row)
+            print(line.strip())
+            if SELF_TEST_OK not in line:
+                raise RuntimeError(line.strip())
+            return
+        time.sleep(3)
+    raise RuntimeError(f"No self-test result within {SELF_TEST_WAIT_S} s.")
 
 
 def click_wake_button(page) -> bool:
@@ -88,6 +106,7 @@ def visit_once(browser) -> None:
                         print(f"App loaded ({READY_TEXT!r} visible); staying {STAY_S} s.")
                         time.sleep(STAY_S)
                         report_errors(frame)
+                        check_self_test(frame)
                         return
                 except PlaywrightError:
                     pass

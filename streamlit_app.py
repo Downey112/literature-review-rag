@@ -2881,6 +2881,19 @@ def _render_allowance(cfg):
         )
 
 
+def _render_self_test():
+    """?selftest: load both small models and say if they work. The health check
+    (scripts/keep_awake.py) reads this, and it warms them up for real visitors."""
+    try:
+        get_embeddings().embed_query("ready")
+        judge = get_judge()
+        works = judge("The drug reduced pain.", "Pain was reduced by the drug.")[0] > 0.5
+        st.caption("Self-test: search and statement checker are ready." if works
+                   else "Self-test: the statement checker is NOT working.")
+    except Exception as exc:  # noqa: BLE001
+        st.caption(f"Self-test: search is NOT working ({type(exc).__name__}).")
+
+
 def _inject_background_css():
     """Add the study-room background, coloured for the active theme."""
     theme = getattr(st.context.theme, "type", None) or "light"
@@ -2914,6 +2927,8 @@ def main():
             )
 
     st.title("Literature review matrix and paper Q&A")
+    if "selftest" in st.query_params:
+        _render_self_test()
     fact_line = st.empty()
     _render_upload_controls(cfg)
 
