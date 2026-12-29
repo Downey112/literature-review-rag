@@ -106,3 +106,17 @@ def test_every_trick_is_still_blocked(judge):
         tricks = [json.loads(line) for line in lines]
     leaks = [t["statement"] for t in tricks if supported(t["statement"], [t["source"]], judge=judge)]
     assert not leaks, "\n".join(leaks)
+
+
+def test_long_sentence_keeps_the_part_that_is_true(judge):
+    # A claim that is one part of a long sentence scored just under the old bar.
+    source = (
+        "In a randomized trial of 240 adults, daily exercise reduced systolic blood "
+        "pressure by 8 mmHg compared with usual care after 12 weeks. Adverse events were rare and mild."
+    )
+    raw = {"Results": [{"claim": "Exercise reduced systolic blood pressure by 8 mmHg.", "quote": source, "page": 1}]}
+    _, evidence, _ = verify_extraction(raw, [(1, source)], judge=judge)
+    assert evidence["Results"]
+    raw["Results"][0]["claim"] = "Exercise reduced diastolic blood pressure by 8 mmHg."
+    _, evidence, _ = verify_extraction(raw, [(1, source)], judge=judge)
+    assert not evidence["Results"]
