@@ -1379,7 +1379,7 @@ def _pairs_ok(statement: str, source_text: str) -> bool:
 # another order. Those are either honest rewording or the most convincing kinds
 # of mistake ("job satisfaction" -> "job performance", "teachers did better than
 # students" -> "students did better than teachers"). See benchmark/README.md.
-MODEL_SURE = 0.85
+MODEL_SURE = 0.80
 MODEL_VERY_SURE = 0.985
 MODEL_CONTRADICTS = 0.9
 
