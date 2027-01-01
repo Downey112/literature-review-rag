@@ -290,3 +290,7 @@ pretend AI: it uploads small PDFs, asks questions and uses up the allowance.
 Background photo: [“NTU Main Library 24-Hour Study Room”](https://commons.wikimedia.org/wiki/File:NTU_Main_Library_24-Hour_Study_Room.jpg)
 by midnightbreakfastcafe, [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/)
 (resized and blurred).
+
+## Licence
+
+[MIT](LICENSE) for the code. The background photo keeps its own licence (see Credits).
